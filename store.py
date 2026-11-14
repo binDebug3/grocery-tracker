@@ -45,6 +45,7 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             city TEXT NOT NULL DEFAULT '',
             state TEXT NOT NULL DEFAULT '',
             zip_code TEXT NOT NULL DEFAULT '',
+            tax_cents INTEGER,
             total_cents INTEGER,
             receipt_image TEXT NOT NULL,
             groceries_image TEXT
@@ -82,6 +83,12 @@ def connect(data_dir: Path) -> sqlite3.Connection:
         ON ocr_results(receipt_id, extracted_at);
         """
     )
+    columns = {
+        str(row["name"])
+        for row in connection.execute("PRAGMA table_info(receipts)").fetchall()
+    }
+    if "tax_cents" not in columns:
+        connection.execute("ALTER TABLE receipts ADD COLUMN tax_cents INTEGER")
     return connection
 
 
@@ -348,6 +355,9 @@ def save_review(
     total = payload.get("total_cents")
     if total is not None and (not isinstance(total, int) or total < 0):
         raise ValueError("Total must be a nonnegative number of cents")
+    tax = payload.get("tax_cents")
+    if tax is not None and (not isinstance(tax, int) or tax < 0):
+        raise ValueError("Tax must be a nonnegative number of cents")
     clean_items = []
     for item in items:
         if not isinstance(item, dict):
@@ -375,13 +385,15 @@ def save_review(
         str(payload.get("city", ""))[:100],
         str(payload.get("state", ""))[:40],
         str(payload.get("zip_code", ""))[:20],
+        tax,
         total,
         receipt_id,
     )
     with connection:
         connection.execute(
             "UPDATE receipts SET merchant=?, purchased_at=?, street=?, city=?, "
-            "state=?, zip_code=?, total_cents=?, status='confirmed' WHERE id=?",
+            "state=?, zip_code=?, tax_cents=?, total_cents=?, "
+            "status='confirmed' WHERE id=?",
             fields,
         )
         connection.execute("DELETE FROM items WHERE receipt_id=?", (receipt_id,))
@@ -412,6 +424,48 @@ def list_rules(connection: sqlite3.Connection) -> list[dict[str, Any]]:
             "SELECT * FROM rules ORDER BY merchant, match_text"
         )
     ]
+
+
+def list_rule_suggestions(connection: sqlite3.Connection) -> dict[str, list[str]]:
+    """Collect prior store and item labels for rule form autocomplete.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Distinct saved and OCR-derived labels for each rule field.
+    """
+    labels: dict[str, set[str]] = {
+        "merchant": set(),
+        "match_text": set(),
+        "name": set(),
+    }
+    for row in connection.execute("SELECT merchant FROM receipts WHERE merchant != ''"):
+        labels["merchant"].add(str(row["merchant"]))
+    for row in connection.execute("SELECT raw_name, name FROM items"):
+        labels["match_text"].add(str(row["raw_name"]))
+        labels["name"].add(str(row["name"]))
+    for rule in list_rules(connection):
+        for field, values in labels.items():
+            if rule[field]:
+                values.add(str(rule[field]))
+    for row in connection.execute(
+        "SELECT lines_json FROM ocr_results WHERE status = 'completed' "
+        "ORDER BY extracted_at DESC LIMIT 100"
+    ):
+        parsed = parse_lines(json.loads(row["lines_json"]))
+        if parsed["merchant"]:
+            labels["merchant"].add(parsed["merchant"])
+        for item in parsed["items"]:
+            labels["match_text"].add(item["raw_name"])
+    return {
+        field: sorted(values, key=str.casefold)[:300]
+        for field, values in labels.items()
+    }
 
 
 def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:

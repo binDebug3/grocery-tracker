@@ -40,13 +40,15 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [value for value in texts if value]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-1",
+        "parser_version": "heuristic-2",
         "merchant": "",
         "purchased_at": "",
         "street": "",
         "city": "",
         "state": "",
         "zip_code": "",
+        "subtotal_cents": None,
+        "tax_cents": None,
         "total_cents": None,
         "items": [],
     }
@@ -74,11 +76,22 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         location = CITY_STATE.match(text)
         if location and not result["city"]:
             result["city"], result["state"], result["zip_code"] = location.groups()
+    tax_amounts: list[int] = []
     for text in rows:
-        if re.search(r"\b(?:GRAND\s+TOTAL|TOTAL\s+DUE|TOTAL)\b", text, re.IGNORECASE):
-            amount = AMOUNT.search(text)
-            if amount and "SUBTOTAL" not in text.upper():
-                result["total_cents"] = _cents(amount.group(1))
+        amount = AMOUNT.search(text)
+        if not amount:
+            continue
+        if re.search(r"\bSUBTOTAL\b", text, re.IGNORECASE):
+            result["subtotal_cents"] = _cents(amount.group(1))
+        elif re.search(r"\b(?:SALES\s+TAX|TAX)\b", text, re.IGNORECASE):
+            tax_amounts.append(_cents(amount.group(1)))
+        if (
+            re.search(r"\b(?:GRAND\s+TOTAL|TOTAL\s+DUE|TOTAL)\b", text, re.IGNORECASE)
+            and "SUBTOTAL" not in text.upper()
+        ):
+            result["total_cents"] = _cents(amount.group(1))
+    if tax_amounts:
+        result["tax_cents"] = sum(tax_amounts)
     first_purchase = 0
     for index, text in enumerate(rows):
         if AMOUNT.search(text) and not EXCLUDE.search(text):

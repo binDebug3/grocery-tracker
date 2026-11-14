@@ -12,6 +12,8 @@ let reviewPollTimer = null;
 let reviewFormDirty = false;
 let receipts = [];
 let purchases = [];
+let ruleSuggestions = {merchant: [], match_text: [], name: []};
+const selectedPhotos = {receipt: null, groceries: null};
 
 function showView(name) {
   if (name !== 'review') clearTimeout(reviewPollTimer);
@@ -94,11 +96,12 @@ function inPeriod(purchase, period) {
   return date >= cutoff;
 }
 
-function metric(title, value, detail) {
+function metric(title, value, detail, action) {
   const card = document.createElement('div'); card.className = 'metric';
-  card.append(label(title, 'metric-label'));
-  const number = document.createElement('strong'); number.textContent = value; card.append(number);
+  const top = document.createElement('div'); top.className = 'metric-top'; top.append(label(title, 'metric-label'));
+  const number = document.createElement('strong'); number.textContent = value; top.append(number); card.append(top);
   card.append(label(detail, 'metric-detail'));
+  if (action) { card.classList.add('metric-action'); card.tabIndex = 0; card.setAttribute('role', 'button'); card.addEventListener('click', action); card.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); action(); } }); }
   return card;
 }
 
@@ -133,8 +136,8 @@ async function loadHome() {
     const needingReview = receipts.filter(receipt => receipt.status !== 'confirmed').length;
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
       metric('Spent this month', money(thisMonth.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${thisMonth.length} confirmed ${thisMonth.length === 1 ? 'trip' : 'trips'}`),
-      metric('Needs review', String(needingReview), needingReview === 1 ? 'Receipt waiting' : 'Receipts waiting'),
-      metric('Saved receipts', String(receipts.length), 'Original photos kept'),
+      metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(receipts.find(receipt => receipt.status !== 'confirmed').id) : null),
+      metric('Saved receipts', String(receipts.length), 'View archive →', () => showView('receipts')),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
     if (!receipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
@@ -235,20 +238,47 @@ function openProduct(key) {
 }
 
 function itemField(name, value, fieldClass, type = 'text') {
-  const wrapper = document.createElement('label'); wrapper.className = fieldClass; wrapper.textContent = name;
-  const input = document.createElement('input'); input.type = type; input.value = value ?? ''; wrapper.append(input); return wrapper;
+  const wrapper = document.createElement('label'); wrapper.className = fieldClass; wrapper.append(label(name, 'item-field-label'));
+  const input = document.createElement('input'); input.type = type; if (fieldClass === 'item-price') input.inputMode = 'decimal'; input.value = value ?? ''; wrapper.append(input); return wrapper;
 }
 
 function addItem(item = {}) {
   const editor = document.createElement('div'); editor.className = 'item-editor';
-  editor.append(itemField('Item', item.name || '', 'item-name'));
-  const category = document.createElement('label'); category.className = 'item-category'; category.textContent = 'Category';
-  const select = document.createElement('select'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select); editor.append(category);
-  editor.append(itemField('Qty', item.quantity || '1', 'item-qty'));
-  editor.append(itemField('Unit', item.unit || 'each', 'item-unit'));
-  editor.append(itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price', 'number'));
-  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => editor.remove()); editor.append(remove);
-  editor.dataset.rawName = item.raw_name || item.name || ''; document.querySelector('#item-list').append(editor);
+  const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
+  main.append(itemField('Item', item.name || '', 'item-name'));
+  main.append(itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'));
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); main.append(remove); editor.append(main);
+  const meta = document.createElement('div'); meta.className = 'item-meta';
+  meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
+  meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
+  const category = document.createElement('label'); category.className = 'item-category'; category.append(label('Category', 'item-field-label'));
+  const select = document.createElement('select'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select);
+  meta.append(category); editor.append(meta);
+  editor.dataset.rawName = item.raw_name || item.name || ''; document.querySelector('#item-list').append(editor); updateItems();
+}
+
+function updateItems() {
+  const editors = [...document.querySelectorAll('.item-editor')];
+  document.querySelector('#item-count').textContent = `(${editors.length})`;
+  editors.forEach((editor, index) => { editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`; });
+  updateReceiptCheck();
+}
+
+function updateReceiptCheck() {
+  const form = document.querySelector('#review-form');
+  const prices = [...document.querySelectorAll('.item-price input')].map(input => cents(input.value));
+  const total = cents(form.elements.total.value);
+  const tax = form.elements.tax.value === '' ? null : cents(form.elements.tax.value);
+  const panel = document.querySelector('#receipt-check');
+  if (!prices.length || total === null || prices.includes(null)) { panel.textContent = 'Add item prices and a receipt total to check the math.'; panel.dataset.state = 'pending'; return; }
+  const subtotal = prices.reduce((sum, price) => sum + price, 0);
+  const expected = subtotal + (tax || 0);
+  const difference = total - expected;
+  const taxText = tax === null ? 'tax unknown' : `tax ${money(tax)}`;
+  const printedSubtotal = currentReceipt?.suggestions?.subtotal_cents;
+  const subtotalDifference = printedSubtotal == null ? 0 : subtotal - printedSubtotal;
+  panel.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ` · Difference ${money(Math.abs(difference))}; check discounts or fees` : ' · Matches'}${subtotalDifference ? ` · Printed subtotal differs by ${money(Math.abs(subtotalDifference))}` : ''}`;
+  panel.dataset.state = difference || subtotalDifference ? 'mismatch' : tax === null ? 'pending' : 'match';
 }
 
 function renderOcr(receipt) {
@@ -267,8 +297,9 @@ function applySuggestions(receipt) {
     if (!form.elements[name].value) form.elements[name].value = suggestions[name] || '';
   }
   if (!form.elements.total.value && suggestions.total_cents != null) form.elements.total.value = (suggestions.total_cents / 100).toFixed(2);
+  if (!form.elements.tax.value && suggestions.tax_cents != null) form.elements.tax.value = (suggestions.tax_cents / 100).toFixed(2);
   if (!document.querySelector('#item-list').children.length) suggestions.items.forEach(addItem);
-  if (suggestions.merchant) document.querySelector('#review-title').textContent = suggestions.merchant;
+  updateReceiptCheck();
 }
 
 async function pollReceipt(id) {
@@ -277,7 +308,6 @@ async function pollReceipt(id) {
     const updated = await request(`/api/receipts/${id}`);
     if (currentReceipt?.id !== id) return;
     currentReceipt = updated;
-    document.querySelector('#review-status').textContent = updated.status.replaceAll('_', ' ');
     renderOcr(updated);
     applySuggestions(updated);
     if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt suggestions are ready to check against the image.';
@@ -292,16 +322,15 @@ async function openReceipt(id) {
     clearTimeout(reviewPollTimer);
     currentReceipt = await request(`/api/receipts/${id}`);
     const receipt = currentReceipt;
-    document.querySelector('#review-title').textContent = receipt.merchant || 'New receipt';
-    document.querySelector('#review-status').textContent = receipt.status.replaceAll('_', ' ');
     const form = document.querySelector('#review-form');
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
     form.elements.total.value = receipt.total_cents == null ? '' : (receipt.total_cents / 100).toFixed(2);
+    form.elements.tax.value = receipt.tax_cents == null ? '' : (receipt.tax_cents / 100).toFixed(2);
     const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl; document.querySelector('#receipt-image-link').href = receiptUrl;
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) { const url = `/${receipt.groceries_image}`; document.querySelector('#groceries-image').src = url; document.querySelector('#groceries-image-link').href = url; }
     renderOcr(receipt);
-    document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem);
+    document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
     reviewFormDirty = false;
     applySuggestions(receipt);
     document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
@@ -312,7 +341,9 @@ async function openReceipt(id) {
 async function loadRules() {
   const list = document.querySelector('#rule-list'); list.replaceChildren();
   try {
-    const rules = await request('/api/rules'); document.querySelector('#rule-count').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
+    const [rules, suggestions] = await Promise.all([request('/api/rules'), request('/api/rule-suggestions')]);
+    ruleSuggestions = suggestions;
+    document.querySelector('#rule-count').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
     if (!rules.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Your saved rules will appear here.'; list.append(empty); return; }
     for (const rule of rules) {
       const card = document.createElement('div'); card.className = 'rule-card'; const content = document.createElement('div');
@@ -322,6 +353,19 @@ async function loadRules() {
   } catch (error) { list.textContent = error.message; }
 }
 
+function showRuleSuggestions(input) {
+  const field = input.name;
+  const target = document.querySelector(`[data-suggest="${field}"]`);
+  const query = input.value.trim().toLowerCase(); target.replaceChildren();
+  if (!query) return;
+  const matches = (ruleSuggestions[field] || []).filter(value => value.toLowerCase().includes(query) && value.toLowerCase() !== query).slice(0, 6);
+  for (const value of matches) {
+    const option = document.createElement('button'); option.type = 'button'; option.textContent = value;
+    option.addEventListener('click', () => { input.value = value; target.replaceChildren(); input.focus(); });
+    target.append(option);
+  }
+}
+
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('Could not read image')); reader.readAsDataURL(file);
@@ -329,26 +373,36 @@ function readFile(file) {
 }
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
-document.querySelector('#back-to-receipts').addEventListener('click', () => showView('receipts'));
 document.querySelector('#back-to-insights').addEventListener('click', () => showView('insights'));
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
 document.querySelector('#receipt-status-filter').addEventListener('change', renderReceipts);
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
 document.querySelector('#add-item').addEventListener('click', () => { reviewFormDirty = true; addItem(); });
-document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; });
-document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; });
+document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); });
+document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); });
 document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) reviewFormDirty = true; });
 const dialog = document.querySelector('#upload-dialog');
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
 document.querySelector('#home-add-receipt').addEventListener('click', () => dialog.showModal());
 document.querySelector('#close-upload').addEventListener('click', () => dialog.close());
+document.querySelectorAll('[data-file-target]').forEach(button => button.addEventListener('click', () => {
+  document.querySelector(`#${button.dataset.fileTarget}-${button.dataset.fileSource === 'camera' ? 'camera' : 'file'}`).click();
+}));
+for (const target of ['receipt', 'groceries']) {
+  for (const source of ['camera', 'file']) document.querySelector(`#${target}-${source}`).addEventListener('change', event => {
+    const file = event.currentTarget.files[0]; if (!file) return;
+    selectedPhotos[target] = file;
+    document.querySelector(`#${target}-file-name`).textContent = file.name;
+  });
+}
 document.querySelector('#upload-form').addEventListener('submit', async event => {
   event.preventDefault(); const message = document.querySelector('#upload-message'); const button = event.currentTarget.querySelector('[type=submit]');
-  const receipt = document.querySelector('#receipt-file').files[0]; const groceries = document.querySelector('#groceries-file').files[0];
-  if (!receipt) return; if (receipt.size > 15 * 1024 * 1024 || (groceries && groceries.size > 15 * 1024 * 1024)) { message.textContent = 'Each image must be under 15 MB.'; return; }
+  const receipt = selectedPhotos.receipt; const groceries = selectedPhotos.groceries;
+  if (!receipt) { message.textContent = 'Choose or take a receipt photo.'; return; }
+  if (receipt.size > 15 * 1024 * 1024 || (groceries && groceries.size > 15 * 1024 * 1024)) { message.textContent = 'Each image must be under 15 MB.'; return; }
   button.disabled = true; message.textContent = 'Saving your photos…';
-  try { const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})}); dialog.close(); event.currentTarget.reset(); await loadReceipts(); await openReceipt(result.id); if (result.warning) document.querySelector('#save-message').textContent = result.warning; }
+  try { const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})}); dialog.close(); event.currentTarget.reset(); selectedPhotos.receipt = null; selectedPhotos.groceries = null; document.querySelector('#receipt-file-name').textContent = 'No photo selected'; document.querySelector('#groceries-file-name').textContent = 'No photo selected'; await loadReceipts(); await openReceipt(result.id); if (result.warning) document.querySelector('#save-message').textContent = result.warning; }
   catch (error) { message.textContent = error.message; }
   finally { button.disabled = false; }
 });
@@ -358,8 +412,10 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   if (form.elements.total.value && total === null) { message.textContent = 'Enter a valid total.'; return; }
   const items = [...document.querySelectorAll('.item-editor')].map(editor => ({raw_name: editor.dataset.rawName || editor.querySelector('.item-name input').value, name: editor.querySelector('.item-name input').value, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)}));
   if (items.some(item => item.price_cents === null)) { message.textContent = 'Enter valid item prices.'; return; }
-  const payload = {items, total_cents: total}; for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = form.elements[name].value;
-  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); document.querySelector('#review-status').textContent = 'confirmed'; }
+  const tax = form.elements.tax.value ? cents(form.elements.tax.value) : null;
+  if (form.elements.tax.value && tax === null) { message.textContent = 'Enter a valid tax amount.'; return; }
+  const payload = {items, total_cents: total, tax_cents: tax}; for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = form.elements[name].value;
+  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); }
   catch (error) { message.textContent = error.message; }
 });
 document.querySelector('#rule-form').addEventListener('submit', async event => {
@@ -367,4 +423,8 @@ document.querySelector('#rule-form').addEventListener('submit', async event => {
   try { await request('/api/rules', {method: 'POST', body: JSON.stringify(payload)}); form.reset(); document.querySelector('#rule-message').textContent = 'Rule saved.'; loadRules(); }
   catch (error) { document.querySelector('#rule-message').textContent = error.message; }
 });
+for (const field of ['merchant', 'match_text', 'name']) {
+  const input = document.querySelector(`#rule-form [name="${field}"]`);
+  input.addEventListener('input', () => showRuleSuggestions(input));
+}
 showView('home');

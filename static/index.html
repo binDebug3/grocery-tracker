@@ -22,11 +22,11 @@
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="eyebrow">HOUSEHOLD GROCERIES</div><h1 id="page-title">Home</h1></div>
+        <div><h1 id="page-title">Home</h1></div>
         <button class="upload-button" id="open-upload">＋ Add receipt</button>
       </header>
       <section id="home-view" class="view">
-        <div class="hero"><div><div class="eyebrow">YOUR GROCERY LEDGER</div><h2>Know what you brought home.</h2><p>Save the receipt. See what you spend. Learn which repeat purchases are changing in price.</p></div><button class="hero-action" id="home-add-receipt">＋ Capture a receipt</button></div>
+        <button class="hero-action home-capture" id="home-add-receipt">＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
       </section>
@@ -37,22 +37,20 @@
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
-        <button class="text-button" id="back-to-receipts">← All receipts</button>
-        <div class="review-heading"><div><div class="eyebrow">REVIEW PURCHASE</div><h2 id="review-title">New receipt</h2></div><span id="review-status" class="status"></span></div>
         <div class="review-layout">
           <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap image to open full size</span></div><a id="receipt-image-link" target="_blank" rel="noopener"><img id="receipt-image" alt="Original receipt"></a><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong><span>For your reference</span></div><a id="groceries-image-link" target="_blank" rel="noopener"><img id="groceries-image" alt="Optional photo of purchased groceries"></a></div></div>
           <form id="review-form" class="review-form">
-            <section id="ocr-panel" class="ocr-panel" hidden><div class="photo-head"><strong>Recognized text</strong><span id="ocr-engine"></span></div><p id="ocr-message"></p><pre id="ocr-lines"></pre></section>
-            <div class="panel-head"><div><h3>Purchase details</h3><p>Confirm what is printed on the receipt.</p></div></div>
-            <div class="field-grid"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label>Purchase date<input name="purchased_at" type="date"></label><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label><label>Total<input name="total" inputmode="decimal" placeholder="0.00"></label></div>
-            <div class="items-head"><div><h3>Purchased items</h3><p>Use the receipt and recognized text to confirm each item.</p></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
+            <div class="panel-head"><h3>Purchase details</h3></div>
+            <div class="field-grid"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label>Purchase date<input name="purchased_at" type="date"></label><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label><label>Tax<input name="tax" inputmode="decimal" placeholder="0.00"></label><label>Total<input name="total" inputmode="decimal" placeholder="0.00"></label></div>
+            <div class="items-head"><h3>Purchased items <span id="item-count"></span></h3><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
             <div id="item-list"></div>
+            <div id="receipt-check" class="receipt-check" role="status"></div>
             <div class="form-footer"><span id="save-message" role="status"></span><button type="submit" class="primary-button">Confirm purchase</button></div>
+            <details id="ocr-panel" class="ocr-panel" hidden><summary>Recognized text <span id="ocr-engine"></span></summary><p id="ocr-message"></p><pre id="ocr-lines"></pre></details>
           </form>
         </div>
       </section>
       <section id="insights-view" class="view" hidden>
-        <div class="intro"><p>Make sense of the everyday.</p><span>Insights use only confirmed purchases and the item details you saved.</span></div>
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
         <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
@@ -66,13 +64,12 @@
         <section class="surface product-section"><div class="section-head"><h2>Purchases</h2><span id="product-purchase-count"></span></div><div id="product-purchases"></div></section>
       </section>
       <section id="rules-view" class="view" hidden>
-        <div class="intro"><p>Teach the ledger once.</p><span>Rules will identify repeat purchases after OCR is connected. They never change a confirmed purchase automatically.</span></div>
-        <div class="rules-layout"><form id="rule-form" class="rule-form"><h2>Create a rule</h2><label>Store (optional)<input name="merchant" placeholder="Leave blank for any store"></label><label>Printed text or code<input name="match_text" required placeholder="e.g. APPLES HONEYCRISP"></label><label>Readable name<input name="name" required placeholder="Honeycrisp apples"></label><label>Category<select name="category" required><option>Fruit</option><option>Vegetables</option><option>Meat</option><option>Dairy</option><option>Grains</option><option>Snacks & sweets</option><option>Beverages</option><option>Pantry</option><option>Frozen food</option><option>Household</option><option>Other</option></select></label><button class="primary-button" type="submit">Save rule</button><span id="rule-message" role="status"></span></form><div><div class="section-head"><h2>Saved rules</h2><span id="rule-count">0 rules</span></div><div id="rule-list" class="rule-list"></div></div></div>
+        <div class="rules-layout"><form id="rule-form" class="rule-form"><h2>Create a rule</h2><label>Store (optional)<input name="merchant" autocomplete="off" placeholder="Any store"><span class="suggestion-list" data-suggest="merchant"></span></label><label>Printed text or code<input name="match_text" autocomplete="off" required placeholder="e.g. APPLES HONEYCRISP"><span class="suggestion-list" data-suggest="match_text"></span></label><label>Readable name<input name="name" autocomplete="off" required placeholder="Honeycrisp apples"><span class="suggestion-list" data-suggest="name"></span></label><label>Category<select name="category" required><option>Fruit</option><option>Vegetables</option><option>Meat</option><option>Dairy</option><option>Grains</option><option>Snacks & sweets</option><option>Beverages</option><option>Pantry</option><option>Frozen food</option><option>Household</option><option>Other</option></select></label><button class="primary-button" type="submit">Save rule</button><span id="rule-message" role="status"></span></form><div><div class="section-head"><h2>Saved rules</h2><span id="rule-count">0 rules</span></div><div id="rule-list" class="rule-list"></div></div></div>
       </section>
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
-  <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><div><div class="eyebrow">NEW PURCHASE</div><h2>Add a receipt</h2></div><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><p>Take a clear photo of the entire receipt. A grocery photo is optional and kept for your own reference.</p><label class="file-pick">Receipt photo <strong>Choose or take a photo</strong><input id="receipt-file" type="file" accept="image/jpeg,image/png,image/heic,image/heif" capture="environment" required></label><label class="file-pick">Groceries photo <span>Optional</span><strong>Choose or take a photo</strong><input id="groceries-file" type="file" accept="image/jpeg,image/png,image/heic,image/heif" capture="environment"></label><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
+  <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><h2>Add a receipt</h2><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><div class="photo-picker"><strong>Receipt photo</strong><div><button type="button" data-file-target="receipt" data-file-source="camera">Camera</button><button type="button" data-file-target="receipt" data-file-source="photos">Photos</button></div><span id="receipt-file-name">No photo selected</span><input id="receipt-camera" type="file" accept="image/*" capture="environment" hidden><input id="receipt-file" type="file" accept="image/*" hidden></div><div class="photo-picker"><strong>Groceries photo <small>optional</small></strong><div><button type="button" data-file-target="groceries" data-file-source="camera">Camera</button><button type="button" data-file-target="groceries" data-file-source="photos">Photos</button></div><span id="groceries-file-name">No photo selected</span><input id="groceries-camera" type="file" accept="image/*" capture="environment" hidden><input id="groceries-file" type="file" accept="image/*" hidden></div><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
   <script src="/app.js" defer></script>
 </body>
 </html>

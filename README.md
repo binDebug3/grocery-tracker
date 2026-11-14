@@ -4,6 +4,8 @@ This is a **testing prototype** on VM 101. The app and OAuth2 Proxy are running;
 
 Home shows recent uploads, review count, and current-month spending. Receipt history can be searched by store, city, or date and filtered by status. Insights use confirmed purchases only, with category and store totals, repeat-item unit prices, and an item history view. Store comparisons are observed averages for the same saved item name and unit; package sizes and promotions may still differ. The prototype does not infer missing item details.
 
+On mobile, Home links directly from the review count to the next unconfirmed receipt. Upload offers separate Camera and Photos actions for each image. Review shows editable item and tax suggestions, a running item-subtotal-plus-tax check against the printed total, and the source OCR text below the form. A mismatch is a review warning because discounts and fees may be present. Rules offers substring suggestions from prior merchants, printed item labels, saved names, and existing rules. The receipt database adds nullable `tax_cents` on first connection after this update; previous purchase rows remain intact.
+
 ## Run locally
 
 Use Python 3.10 or newer. For a UI-only prototype, run `python app.py` and open `http://127.0.0.1:8765`. Upload and manual review work without Temporal; receipts remain `uploaded` until reviewed. This loopback server has **no authentication** and must not be exposed to a network.
