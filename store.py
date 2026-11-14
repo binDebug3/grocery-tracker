@@ -1,0 +1,367 @@
+"""Persist grocery receipts, images, corrections, and reusable rules."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import sqlite3
+import uuid
+from pathlib import Path
+from typing import Any
+
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+
+def connect(data_dir: Path) -> sqlite3.Connection:
+    """Open the local prototype database.
+
+    Parameters
+    ----------
+    data_dir : Path
+        Directory containing persistent service data.
+
+    Returns
+    -------
+    sqlite3.Connection
+        Database connection with named columns.
+    """
+    data_dir.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(data_dir / "grocery.sqlite")
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS receipts (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            merchant TEXT NOT NULL DEFAULT '',
+            purchased_at TEXT NOT NULL DEFAULT '',
+            street TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT '',
+            zip_code TEXT NOT NULL DEFAULT '',
+            total_cents INTEGER,
+            receipt_image TEXT NOT NULL,
+            groceries_image TEXT
+        );
+        CREATE TABLE IF NOT EXISTS items (
+            id TEXT PRIMARY KEY,
+            receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            raw_name TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            quantity TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            price_cents INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rules (
+            id TEXT PRIMARY KEY,
+            merchant TEXT NOT NULL,
+            match_text TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1
+        );
+        """
+    )
+    return connection
+
+
+def save_image(data_dir: Path, encoded: str) -> str:
+    """Validate and save an uploaded image without modifying the original.
+
+    Parameters
+    ----------
+    data_dir : Path
+        Persistent service data directory.
+    encoded : str
+        Base64-encoded image bytes.
+
+    Returns
+    -------
+    str
+        Content-addressed relative image path.
+    """
+    try:
+        content = base64.b64decode(encoded, validate=True)
+    except binascii.Error as error:
+        raise ValueError("Image is not valid base64") from error
+    if not content or len(content) > MAX_IMAGE_BYTES:
+        raise ValueError("Image must be between 1 byte and 15 MB")
+    if content.startswith(b"\xff\xd8\xff"):
+        extension = ".jpg"
+    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
+        extension = ".png"
+    elif content[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+        extension = ".heic"
+    else:
+        raise ValueError("Use a JPEG, PNG, or HEIC image")
+    digest = hashlib.sha256(content).hexdigest()
+    relative = f"images/{digest}{extension}"
+    target = data_dir / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        target.write_bytes(content)
+    return relative
+
+
+def create_receipt(
+    connection: sqlite3.Connection,
+    receipt_image: str,
+    groceries_image: str | None,
+) -> str:
+    """Create an uploaded receipt awaiting extraction.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_image : str
+        Relative original receipt image path.
+    groceries_image : str | None
+        Optional relative grocery photo path.
+
+    Returns
+    -------
+    str
+        New receipt identifier.
+    """
+    receipt_id = str(uuid.uuid4())
+    connection.execute(
+        "INSERT INTO receipts (id, status, receipt_image, groceries_image) "
+        "VALUES (?, 'uploaded', ?, ?)",
+        (receipt_id, receipt_image, groceries_image),
+    )
+    connection.commit()
+    return receipt_id
+
+
+def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """List receipts from newest to oldest.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Receipt summaries.
+    """
+    rows = connection.execute(
+        "SELECT id, status, uploaded_at, merchant, purchased_at, total_cents "
+        "FROM receipts ORDER BY uploaded_at DESC, id DESC"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_receipt(
+    connection: sqlite3.Connection, receipt_id: str
+) -> dict[str, Any] | None:
+    """Read one receipt and its purchase lines.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Receipt identifier.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Receipt and items, or None when absent.
+    """
+    row = connection.execute(
+        "SELECT * FROM receipts WHERE id = ?", (receipt_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    result["items"] = [
+        dict(item)
+        for item in connection.execute(
+            "SELECT * FROM items WHERE receipt_id = ? ORDER BY position",
+            (receipt_id,),
+        )
+    ]
+    return result
+
+
+def save_review(
+    connection: sqlite3.Connection, receipt_id: str, payload: dict[str, Any]
+) -> bool:
+    """Save a human-reviewed purchase without changing its original image.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Receipt identifier.
+    payload : dict[str, Any]
+        Reviewed header and item fields.
+
+    Returns
+    -------
+    bool
+        Whether the receipt existed.
+    """
+    if get_receipt(connection, receipt_id) is None:
+        return False
+    items = payload.get("items", [])
+    if not isinstance(items, list) or len(items) > 300:
+        raise ValueError("Items must be a list of at most 300 entries")
+    total = payload.get("total_cents")
+    if total is not None and (not isinstance(total, int) or total < 0):
+        raise ValueError("Total must be a nonnegative number of cents")
+    clean_items = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise TypeError("Each item must be an object")
+        price = item.get("price_cents", 0)
+        if not isinstance(price, int) or price < 0:
+            raise ValueError("Item price must be nonnegative cents")
+        name = str(item.get("name", "")).strip()
+        if not name:
+            raise ValueError("Each item needs a name")
+        clean_items.append(
+            (
+                str(item.get("raw_name", name))[:200],
+                name[:200],
+                str(item.get("category", "Uncategorized"))[:80],
+                str(item.get("quantity", "1"))[:30],
+                str(item.get("unit", "each"))[:30],
+                price,
+            )
+        )
+    fields = (
+        str(payload.get("merchant", ""))[:200],
+        str(payload.get("purchased_at", ""))[:40],
+        str(payload.get("street", ""))[:200],
+        str(payload.get("city", ""))[:100],
+        str(payload.get("state", ""))[:40],
+        str(payload.get("zip_code", ""))[:20],
+        total,
+        receipt_id,
+    )
+    with connection:
+        connection.execute(
+            "UPDATE receipts SET merchant=?, purchased_at=?, street=?, city=?, "
+            "state=?, zip_code=?, total_cents=?, status='confirmed' WHERE id=?",
+            fields,
+        )
+        connection.execute("DELETE FROM items WHERE receipt_id=?", (receipt_id,))
+        for position, item in enumerate(clean_items):
+            connection.execute(
+                "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(uuid.uuid4()), receipt_id, position, *item),
+            )
+    return True
+
+
+def list_rules(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """List reusable item rules.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Rule records.
+    """
+    return [
+        dict(row)
+        for row in connection.execute(
+            "SELECT * FROM rules ORDER BY merchant, match_text"
+        )
+    ]
+
+
+def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:
+    """Create an explicit user-approved match rule.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    payload : dict[str, Any]
+        Merchant, match text, product name, and category.
+
+    Returns
+    -------
+    str
+        New rule identifier.
+    """
+    fields = tuple(
+        str(payload.get(key, "")).strip()
+        for key in ("merchant", "match_text", "name", "category")
+    )
+    if not fields[1] or not fields[2] or not fields[3]:
+        raise ValueError("Match text, name, and category are required")
+    rule_id = str(uuid.uuid4())
+    connection.execute(
+        "INSERT INTO rules (id, merchant, match_text, name, category) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (rule_id, *fields),
+    )
+    connection.commit()
+    return rule_id
+
+
+def match_rule(
+    connection: sqlite3.Connection, merchant: str, raw_name: str
+) -> dict[str, Any] | None:
+    """Find the best enabled rule for a printed line.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    merchant : str
+        Printed merchant name.
+    raw_name : str
+        Printed item description or code.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Matching rule, if any.
+    """
+    normalized = raw_name.casefold()
+    candidates = list_rules(connection)
+    matches = [
+        rule
+        for rule in candidates
+        if rule["enabled"]
+        and rule["match_text"].casefold() in normalized
+        and (not rule["merchant"] or rule["merchant"].casefold() == merchant.casefold())
+    ]
+    matches.sort(
+        key=lambda rule: (bool(rule["merchant"]), len(rule["match_text"])), reverse=True
+    )
+    return matches[0] if matches else None
+
+
+def to_json(value: Any) -> bytes:
+    """Encode a value for an HTTP JSON response.
+
+    Parameters
+    ----------
+    value : Any
+        JSON-serializable value.
+
+    Returns
+    -------
+    bytes
+        UTF-8 JSON.
+    """
+    return json.dumps(value, separators=(",", ":")).encode("utf-8")

@@ -1,0 +1,255 @@
+"""Serve the local grocery receipt prototype and its JSON API."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sqlite3
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import store
+
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("GROCERY_DATA_DIR", ROOT / "data"))
+STATIC_DIR = ROOT / "static"
+MAX_REQUEST_BYTES = 42 * 1024 * 1024
+
+
+def queue_receipt(receipt_id: str) -> None:
+    """Start receipt processing in Temporal when configured.
+
+    Parameters
+    ----------
+    receipt_id : str
+        Receipt to process.
+    """
+    address = os.environ.get("GROCERY_TEMPORAL_ADDRESS")
+    if not address:
+        return
+
+    async def start() -> None:
+        """Start one durable workflow.
+
+        Returns
+        -------
+        None
+            The workflow is started asynchronously.
+        """
+        from temporalio.client import Client
+        from worker import ReceiptWorkflow
+
+        client = await Client.connect(address)
+        await client.start_workflow(
+            ReceiptWorkflow.run,
+            receipt_id,
+            id=f"grocery-receipt-{receipt_id}",
+            task_queue="grocery-receipts",
+        )
+
+    asyncio.run(start())
+
+
+class GroceryHandler(BaseHTTPRequestHandler):
+    """Handle local static pages and receipt API requests."""
+
+    def send_json(self, status: HTTPStatus, value: Any) -> None:
+        """Send a JSON response.
+
+        Parameters
+        ----------
+        status : HTTPStatus
+            HTTP response status.
+        value : Any
+            JSON-serializable response value.
+        """
+        body = store.to_json(value)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self) -> dict[str, Any]:
+        """Read a bounded JSON request body.
+
+        Returns
+        -------
+        dict[str, Any]
+            Parsed request object.
+        """
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 1 or length > MAX_REQUEST_BYTES:
+            raise ValueError("Request is empty or too large")
+        value = json.loads(self.rfile.read(length))
+        if not isinstance(value, dict):
+            raise TypeError("Request must be a JSON object")
+        return value
+
+    def do_GET(self) -> None:
+        """Serve static files, receipts, rules, and original images.
+
+        Returns
+        -------
+        None
+            Response is written to the client.
+        """
+        path = urlparse(self.path).path
+        if path == "/api/receipts":
+            with store.connect(DATA_DIR) as connection:
+                self.send_json(HTTPStatus.OK, store.list_receipts(connection))
+            return
+        if path == "/api/rules":
+            with store.connect(DATA_DIR) as connection:
+                self.send_json(HTTPStatus.OK, store.list_rules(connection))
+            return
+        if path.startswith("/api/receipts/"):
+            receipt_id = path.rsplit("/", 1)[-1]
+            with store.connect(DATA_DIR) as connection:
+                receipt = store.get_receipt(connection, receipt_id)
+            self.send_json(
+                HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
+                receipt if receipt else {"error": "Receipt not found"},
+            )
+            return
+        if path.startswith("/images/"):
+            filename = path.removeprefix("/images/")
+            if "/" in filename or filename.startswith("."):
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_file(DATA_DIR / "images" / filename)
+            return
+        name = "index.html" if path == "/" else path.removeprefix("/")
+        if "/" in name or name.startswith("."):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_file(STATIC_DIR / name)
+
+    def send_file(self, path: Path) -> None:
+        """Serve a file from an already restricted directory.
+
+        Parameters
+        ----------
+        path : Path
+            File to serve.
+        """
+        if not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        content_type = {
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".jpg": "image/jpeg",
+            ".png": "image/png",
+            ".heic": "image/heic",
+        }.get(path.suffix, "application/octet-stream")
+        body = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        """Accept new receipt uploads and explicit rules.
+
+        Returns
+        -------
+        None
+            Response is written to the client.
+        """
+        try:
+            payload = self.read_json()
+            path = urlparse(self.path).path
+            if path == "/api/receipts":
+                encoded = payload.get("receipt_image")
+                if not isinstance(encoded, str):
+                    raise ValueError("A receipt image is required")
+                receipt_image = store.save_image(DATA_DIR, encoded)
+                grocery_image = None
+                optional = payload.get("groceries_image")
+                if optional is not None:
+                    if not isinstance(optional, str):
+                        raise ValueError("Grocery photo must be an image")
+                    grocery_image = store.save_image(DATA_DIR, optional)
+                with store.connect(DATA_DIR) as connection:
+                    receipt_id = store.create_receipt(
+                        connection, receipt_image, grocery_image
+                    )
+                try:
+                    queue_receipt(receipt_id)
+                except (OSError, RuntimeError, TimeoutError) as error:
+                    self.log_error("Temporal start failed: %s", error)
+                    self.send_json(
+                        HTTPStatus.ACCEPTED,
+                        {
+                            "id": receipt_id,
+                            "status": "uploaded",
+                            "warning": "Saved; processing is unavailable",
+                        },
+                    )
+                    return
+                self.send_json(HTTPStatus.CREATED, {"id": receipt_id})
+                return
+            if path == "/api/rules":
+                with store.connect(DATA_DIR) as connection:
+                    rule_id = store.create_rule(connection, payload)
+                self.send_json(HTTPStatus.CREATED, {"id": rule_id})
+                return
+            self.send_error(HTTPStatus.NOT_FOUND)
+        except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+    def do_PUT(self) -> None:
+        """Save a human-reviewed receipt.
+
+        Returns
+        -------
+        None
+            Response is written to the client.
+        """
+        path = urlparse(self.path).path
+        if not path.startswith("/api/receipts/"):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            payload = self.read_json()
+            receipt_id = path.rsplit("/", 1)[-1]
+            with store.connect(DATA_DIR) as connection:
+                saved = store.save_review(connection, receipt_id, payload)
+            self.send_json(
+                HTTPStatus.OK if saved else HTTPStatus.NOT_FOUND,
+                {"status": "confirmed"} if saved else {"error": "Receipt not found"},
+            )
+        except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+
+def main() -> None:
+    """Run the local-only development server.
+
+    Returns
+    -------
+    None
+        The server runs until interrupted.
+    """
+    parser = argparse.ArgumentParser(description="Local grocery receipt prototype")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    with store.connect(DATA_DIR):
+        pass
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), GroceryHandler)
+    print(f"Grocery prototype: http://127.0.0.1:{args.port}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
