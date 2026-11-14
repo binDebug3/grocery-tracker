@@ -9,6 +9,7 @@ const views = {
 const categories = ['Fruit', 'Vegetables', 'Meat', 'Dairy', 'Grains', 'Snacks & sweets', 'Beverages', 'Pantry', 'Frozen food', 'Household', 'Other', 'Uncategorized'];
 let currentReceipt = null;
 let reviewPollTimer = null;
+let reviewFormDirty = false;
 let receipts = [];
 let purchases = [];
 
@@ -258,6 +259,18 @@ function renderOcr(receipt) {
   document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
 }
 
+function applySuggestions(receipt) {
+  if (receipt.status === 'confirmed' || !receipt.suggestions || reviewFormDirty) return;
+  const form = document.querySelector('#review-form');
+  const suggestions = receipt.suggestions;
+  for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) {
+    if (!form.elements[name].value) form.elements[name].value = suggestions[name] || '';
+  }
+  if (!form.elements.total.value && suggestions.total_cents != null) form.elements.total.value = (suggestions.total_cents / 100).toFixed(2);
+  if (!document.querySelector('#item-list').children.length) suggestions.items.forEach(addItem);
+  if (suggestions.merchant) document.querySelector('#review-title').textContent = suggestions.merchant;
+}
+
 async function pollReceipt(id) {
   if (views.review.hidden || currentReceipt?.id !== id) return;
   try {
@@ -266,7 +279,8 @@ async function pollReceipt(id) {
     currentReceipt = updated;
     document.querySelector('#review-status').textContent = updated.status.replaceAll('_', ' ');
     renderOcr(updated);
-    if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt text is ready to review.';
+    applySuggestions(updated);
+    if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt suggestions are ready to check against the image.';
     if (['uploaded', 'processing'].includes(updated.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) {
     reviewPollTimer = setTimeout(() => pollReceipt(id), 10000);
@@ -288,7 +302,9 @@ async function openReceipt(id) {
     if (receipt.groceries_image) { const url = `/${receipt.groceries_image}`; document.querySelector('#groceries-image').src = url; document.querySelector('#groceries-image-link').href = url; }
     renderOcr(receipt);
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem);
-    document.querySelector('#save-message').textContent = ''; showView('review');
+    reviewFormDirty = false;
+    applySuggestions(receipt);
+    document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
     if (['uploaded', 'processing'].includes(receipt.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
 }
@@ -319,7 +335,10 @@ document.querySelector('#receipt-search').addEventListener('input', renderReceip
 document.querySelector('#receipt-status-filter').addEventListener('change', renderReceipts);
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
-document.querySelector('#add-item').addEventListener('click', () => addItem());
+document.querySelector('#add-item').addEventListener('click', () => { reviewFormDirty = true; addItem(); });
+document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; });
+document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; });
+document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) reviewFormDirty = true; });
 const dialog = document.querySelector('#upload-dialog');
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
 document.querySelector('#home-add-receipt').addEventListener('click', () => dialog.showModal());

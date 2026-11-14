@@ -1,0 +1,188 @@
+"""Create conservative review suggestions from saved receipt OCR lines."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+AMOUNT = re.compile(r"(?:^|\s)\$?(\d{1,5}[.,]\d{2})\s*[A-Z]?$", re.IGNORECASE)
+DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
+ADDRESS = re.compile(
+    r"^\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b",
+    re.IGNORECASE,
+)
+CITY_STATE = re.compile(
+    r"^([A-Z .'-]+),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?$", re.IGNORECASE
+)
+EXCLUDE = re.compile(
+    r"\b(?:SUBTOTAL|TOTAL|TAX|BALANCE|CHANGE|CASH|CREDIT|DEBIT|VISA|"
+    r"MASTERCARD|DISCOVER|AMEX|PAYMENT|TENDER|SAVINGS|DISCOUNT|COUPON|"
+    r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY)\b",
+    re.IGNORECASE,
+)
+
+
+def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    """Suggest receipt fields from OCR without asserting purchase facts.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR lines in reading order.
+
+    Returns
+    -------
+    dict[str, Any]
+        Editable header and item suggestions with parser provenance.
+    """
+    texts = [str(line.get("text", "")).strip() for line in lines]
+    texts = [value for value in texts if value]
+    rows = _group_rows(lines)
+    result: dict[str, Any] = {
+        "parser_version": "heuristic-1",
+        "merchant": "",
+        "purchased_at": "",
+        "street": "",
+        "city": "",
+        "state": "",
+        "zip_code": "",
+        "total_cents": None,
+        "items": [],
+    }
+    if not texts:
+        return result
+    result["merchant"] = next(
+        (
+            text[:200]
+            for text in texts[:8]
+            if not re.search(r"SURVEY|FEEDBACK|THANK|ID\s*#|^\d", text, re.IGNORECASE)
+        ),
+        texts[0][:200],
+    )
+    for text in texts:
+        date = DATE.search(text)
+        if date and not result["purchased_at"]:
+            try:
+                month, day, year = (int(part) for part in date.groups())
+                year += 2000 if year < 100 else 0
+                result["purchased_at"] = datetime(year, month, day).date().isoformat()
+            except ValueError:
+                pass
+        if ADDRESS.search(text) and not result["street"]:
+            result["street"] = text[:200]
+        location = CITY_STATE.match(text)
+        if location and not result["city"]:
+            result["city"], result["state"], result["zip_code"] = location.groups()
+    for text in rows:
+        if re.search(r"\b(?:GRAND\s+TOTAL|TOTAL\s+DUE|TOTAL)\b", text, re.IGNORECASE):
+            amount = AMOUNT.search(text)
+            if amount and "SUBTOTAL" not in text.upper():
+                result["total_cents"] = _cents(amount.group(1))
+    first_purchase = 0
+    for index, text in enumerate(rows):
+        if AMOUNT.search(text) and not EXCLUDE.search(text):
+            first_purchase = index
+            break
+    pending_name = ""
+    for text in rows[first_purchase:]:
+        if re.search(r"\b(?:SUBTOTAL|TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE):
+            break
+        amount = AMOUNT.search(text)
+        if not amount:
+            candidate = re.sub(r"\b\d{11,14}\b", "", text).strip()
+            candidate = re.sub(r"\s+F{1,3}$", "", candidate).strip()
+            if re.search(r"[A-Z]", candidate, re.IGNORECASE) and not EXCLUDE.search(
+                candidate
+            ):
+                pending_name = candidate
+            continue
+        if EXCLUDE.search(text) or DATE.search(text):
+            continue
+        name = text[: amount.start()].strip(" .:-$")
+        name = re.sub(r"\b\d{11,14}\b", "", name).strip()
+        name = re.sub(r"\s+F{1,3}$", "", name).strip()
+        quantity = "1"
+        unit = "each"
+        weight = re.match(r"^(\d+[.,]\d+)\s+[l1]b\b", name, re.IGNORECASE)
+        if weight and pending_name:
+            name = pending_name
+            quantity = weight.group(1).replace(",", ".")
+            unit = "lb"
+        if not name or not re.search(r"[A-Z]", name, re.IGNORECASE):
+            continue
+        result["items"].append(
+            {
+                "raw_name": name[:200],
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": quantity,
+                "unit": unit,
+                "price_cents": _cents(amount.group(1)),
+            }
+        )
+        pending_name = ""
+    return result
+
+
+def _group_rows(lines: list[dict[str, Any]]) -> list[str]:
+    """Join OCR boxes printed on the same horizontal receipt row.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR boxes with optional four-point positions.
+
+    Returns
+    -------
+    list[str]
+        Text rows in vertical reading order.
+    """
+    positioned: list[tuple[float, float, str]] = []
+    unpositioned: list[str] = []
+    for line in lines:
+        value = str(line.get("text", "")).strip()
+        if not value:
+            continue
+        box = line.get("box")
+        if not isinstance(box, list) or not box:
+            unpositioned.append(value)
+            continue
+        try:
+            y = sum(float(point[1]) for point in box) / len(box)
+            x = min(float(point[0]) for point in box)
+        except (IndexError, TypeError, ValueError):
+            unpositioned.append(value)
+            continue
+        positioned.append((y, x, value))
+    if not positioned:
+        return unpositioned
+    positioned.sort()
+    groups: list[list[tuple[float, float, str]]] = []
+    for entry in positioned:
+        if not groups or entry[0] - groups[-1][0][0] > 24:
+            groups.append([entry])
+        else:
+            groups[-1].append(entry)
+    rows = [
+        " ".join(value for _, _, value in sorted(group, key=lambda item: item[1]))
+        for group in groups
+    ]
+    return rows + unpositioned
+
+
+def _cents(value: str) -> int:
+    """Convert a printed decimal amount to integer cents.
+
+    Parameters
+    ----------
+    value : str
+        Amount with a period or comma decimal separator.
+
+    Returns
+    -------
+    int
+        Amount in cents.
+    """
+    whole, fraction = re.split(r"[.,]", value)
+    return int(whole) * 100 + int(fraction)

@@ -10,19 +10,28 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
 
 COPY hosts/vm-docker/services/grocery/app.py /app/app.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py
-COPY hosts/vm-docker/services/grocery/worker.py /app/worker.py
 COPY hosts/vm-docker/services/grocery/receipt_workflow.py /app/receipt_workflow.py
-COPY hosts/vm-docker/services/grocery/ocr.py /app/ocr.py
+COPY hosts/vm-docker/services/grocery/receipt_parser.py /app/receipt_parser.py
 COPY hosts/vm-docker/services/grocery/static/ /app/static/
 
 USER 10001:10001
 
-FROM base AS worker
+FROM python:3.13-slim AS worker-deps
 
-USER root
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GROCERY_DATA_DIR=/data
+WORKDIR /app
+COPY hosts/vm-docker/services/grocery/requirements.txt /app/requirements.txt
 COPY hosts/vm-docker/services/grocery/requirements-ocr.txt /app/requirements-ocr.txt
-RUN pip install --no-cache-dir -r /app/requirements-ocr.txt \
+RUN pip install --no-cache-dir -r /app/requirements.txt -r /app/requirements-ocr.txt \
     && rapidocr download_models
+RUN mkdir /data && chown 10001:10001 /data
+
+FROM worker-deps AS worker
+COPY hosts/vm-docker/services/grocery/worker.py /app/worker.py
+COPY hosts/vm-docker/services/grocery/store.py /app/store.py
+COPY hosts/vm-docker/services/grocery/receipt_workflow.py /app/receipt_workflow.py
+COPY hosts/vm-docker/services/grocery/receipt_parser.py /app/receipt_parser.py
+COPY hosts/vm-docker/services/grocery/ocr.py /app/ocr.py
 USER 10001:10001
 CMD ["python", "/app/worker.py"]
 

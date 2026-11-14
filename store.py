@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from receipt_parser import parse_lines
+
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
@@ -307,6 +309,15 @@ def get_receipt(
     if ocr_row is not None:
         result["ocr"] = dict(ocr_row)
         result["ocr"]["lines"] = json.loads(result["ocr"].pop("lines_json"))
+    result["suggestions"] = None
+    if result["ocr"] and result["ocr"]["status"] == "completed":
+        suggestions = parse_lines(result["ocr"]["lines"])
+        for item in suggestions["items"]:
+            rule = match_rule(connection, suggestions["merchant"], item["raw_name"])
+            if rule:
+                item["name"] = rule["name"]
+                item["category"] = rule["category"]
+        result["suggestions"] = suggestions
     return result
 
 
