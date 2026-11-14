@@ -1,6 +1,6 @@
-# Pantry Ledger prototype
+# Grocery Tracker prototype
 
-This is a **local prototype**, not a deployed VM 101 service. It provides a mobile-friendly receipt upload and review site, optional grocery photos, a persistent archive, and an explicit matching-rule editor. Originals are stored unchanged and named by SHA-256. A Temporal workflow verifies each image and marks the receipt ready for review. OCR, product suggestions, authentication, and verified backups are pending; the site never invents extracted items.
+This is a **testing prototype**. A loopback-only container was observed healthy on VM 101; the private Authentik access path is prepared but not yet deployed or verified. The site provides mobile-friendly receipt upload and review, optional grocery photos, a persistent archive, and an explicit matching-rule editor. Originals are stored unchanged and named by SHA-256. A Temporal workflow verifies each image and marks the receipt ready for review. OCR, product suggestions, and verified backups are pending; the site never invents extracted items.
 
 Home shows recent uploads, review count, and current-month spending. Receipt history can be searched by store, city, or date and filtered by status. Insights use confirmed purchases only, with category and store totals, repeat-item unit prices, and an item history view. Store comparisons are observed averages for the same saved item name and unit; package sizes and promotions may still differ. The prototype does not infer missing item details.
 
@@ -14,9 +14,11 @@ Set `GROCERY_DATA_DIR` to put the SQLite prototype database and images outside t
 
 ## Run with Docker
 
-From the repository root, run `stewfam start grocery` and open `http://127.0.0.1:8877`. Set `GROCERY_PORT` before the command to choose another host port. The Compose service publishes to host loopback only because this prototype has no authentication. Its `grocery_data` volume contains both SQLite and images; preserve that volume when rebuilding or stopping the container, and back it up as one set. The Docker volume is separate from any data used by a direct `python app.py` run. See [COMMANDS.md](COMMANDS.md) for checks and shutdown.
+The Docker setup uses OAuth2 Proxy and Authentik before any network access. Create the Authentik application **Grocery Tracker** with slug `grocery-tracker`, an OAuth2/OpenID confidential provider using authorization code with PKCE S256, and the exact redirect URI `https://grocery.stewfam.net/oauth2/callback`. Bind only intended users or groups. The expected issuer is `https://sso.stewfam.net/application/o/grocery-tracker/`. The [environment template](.env.example) and [commands](COMMANDS.md) cover local credentials and startup.
 
-The Compose service runs the upload and manual review site without Temporal. The optional worker remains available for a later, separately configured Temporal server. Do not publish this unauthenticated prototype to a LAN or reverse proxy.
+The app container has no host port. OAuth2 Proxy is the only published service, on VM 101's LAN address and port 8877. Caddy on CT 200 must proxy `grocery.stewfam.net` to that port, and VM 101's Docker firewall must allow only CT 200 to reach it. Keep Caddy's private tailnet listener policy; DNS alone does not restrict access. The `grocery_data` volume contains both SQLite and images; preserve it when rebuilding or stopping the container, and back it up as one set. This volume is separate from any data used by a direct `python app.py` run.
+
+The Compose service runs the upload and manual review site without Temporal. The optional worker remains available for a later, separately configured Temporal server. Verify login, unauthorized rejection, and blocked direct VM access before using the private Caddy URL for receipts.
 
 ## Next slice
 
