@@ -8,10 +8,12 @@ const views = {
 };
 const categories = ['Fruit', 'Vegetables', 'Meat', 'Dairy', 'Grains', 'Snacks & sweets', 'Beverages', 'Pantry', 'Frozen food', 'Household', 'Other', 'Uncategorized'];
 let currentReceipt = null;
+let reviewPollTimer = null;
 let receipts = [];
 let purchases = [];
 
 function showView(name) {
+  if (name !== 'review') clearTimeout(reviewPollTimer);
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules'};
   document.querySelector('#page-title').textContent = titles[name];
@@ -248,8 +250,32 @@ function addItem(item = {}) {
   editor.dataset.rawName = item.raw_name || item.name || ''; document.querySelector('#item-list').append(editor);
 }
 
+function renderOcr(receipt) {
+  const ocrPanel = document.querySelector('#ocr-panel'); ocrPanel.hidden = !receipt.ocr;
+  if (!receipt.ocr) return;
+  document.querySelector('#ocr-engine').textContent = `${receipt.ocr.engine} ${receipt.ocr.engine_version}`;
+  document.querySelector('#ocr-message').textContent = receipt.ocr.status === 'failed' ? 'Text recognition failed. Review the original image.' : 'Machine-read text; verify against the image.';
+  document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
+}
+
+async function pollReceipt(id) {
+  if (views.review.hidden || currentReceipt?.id !== id) return;
+  try {
+    const updated = await request(`/api/receipts/${id}`);
+    if (currentReceipt?.id !== id) return;
+    currentReceipt = updated;
+    document.querySelector('#review-status').textContent = updated.status.replaceAll('_', ' ');
+    renderOcr(updated);
+    if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt text is ready to review.';
+    if (['uploaded', 'processing'].includes(updated.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
+  } catch (error) {
+    reviewPollTimer = setTimeout(() => pollReceipt(id), 10000);
+  }
+}
+
 async function openReceipt(id) {
   try {
+    clearTimeout(reviewPollTimer);
     currentReceipt = await request(`/api/receipts/${id}`);
     const receipt = currentReceipt;
     document.querySelector('#review-title').textContent = receipt.merchant || 'New receipt';
@@ -260,14 +286,10 @@ async function openReceipt(id) {
     const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl; document.querySelector('#receipt-image-link').href = receiptUrl;
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) { const url = `/${receipt.groceries_image}`; document.querySelector('#groceries-image').src = url; document.querySelector('#groceries-image-link').href = url; }
-    const ocrPanel = document.querySelector('#ocr-panel'); ocrPanel.hidden = !receipt.ocr;
-    if (receipt.ocr) {
-      document.querySelector('#ocr-engine').textContent = `${receipt.ocr.engine} ${receipt.ocr.engine_version}`;
-      document.querySelector('#ocr-message').textContent = receipt.ocr.status === 'failed' ? 'Text recognition failed. Review the original image.' : 'Machine-read text; verify against the image.';
-      document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
-    }
+    renderOcr(receipt);
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem);
     document.querySelector('#save-message').textContent = ''; showView('review');
+    if (['uploaded', 'processing'].includes(receipt.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
 }
 
@@ -307,7 +329,7 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   const receipt = document.querySelector('#receipt-file').files[0]; const groceries = document.querySelector('#groceries-file').files[0];
   if (!receipt) return; if (receipt.size > 15 * 1024 * 1024 || (groceries && groceries.size > 15 * 1024 * 1024)) { message.textContent = 'Each image must be under 15 MB.'; return; }
   button.disabled = true; message.textContent = 'Saving your photos…';
-  try { const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})}); dialog.close(); event.currentTarget.reset(); await loadReceipts(); await openReceipt(result.id); }
+  try { const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})}); dialog.close(); event.currentTarget.reset(); await loadReceipts(); await openReceipt(result.id); if (result.warning) document.querySelector('#save-message').textContent = result.warning; }
   catch (error) { message.textContent = error.message; }
   finally { button.disabled = false; }
 });
