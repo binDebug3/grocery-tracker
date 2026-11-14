@@ -154,10 +154,44 @@ def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
         Receipt summaries.
     """
     rows = connection.execute(
-        "SELECT id, status, uploaded_at, merchant, purchased_at, total_cents "
+        "SELECT id, status, uploaded_at, merchant, purchased_at, city, state, "
+        "total_cents "
         "FROM receipts ORDER BY uploaded_at DESC, id DESC"
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_insight_purchases(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Read confirmed purchases and lines for local analytics views.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Confirmed purchases with their saved item lines.
+    """
+    purchases = connection.execute(
+        "SELECT id, merchant, purchased_at, city, state, total_cents "
+        "FROM receipts WHERE status = 'confirmed' "
+        "ORDER BY purchased_at DESC, id DESC"
+    ).fetchall()
+    result = []
+    for purchase in purchases:
+        row = dict(purchase)
+        row["items"] = [
+            dict(item)
+            for item in connection.execute(
+                "SELECT raw_name, name, category, quantity, unit, price_cents "
+                "FROM items WHERE receipt_id = ? ORDER BY position",
+                (row["id"],),
+            )
+        ]
+        result.append(row)
+    return result
 
 
 def get_receipt(

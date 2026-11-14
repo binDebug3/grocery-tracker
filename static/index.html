@@ -12,19 +12,27 @@
     <aside class="sidebar">
       <div class="brand"><span class="brand-mark">◈</span><span>Pantry<br>Ledger</span></div>
       <nav aria-label="Main navigation">
-        <button class="nav-link active" data-view="receipts">▣ <span>Receipts</span></button>
+        <button class="nav-link active" data-view="home">⌂ <span>Home</span></button>
+        <button class="nav-link" data-view="receipts">▣ <span>Receipts</span></button>
+        <button class="nav-link" data-view="insights">▥ <span>Insights</span></button>
         <button class="nav-link" data-view="rules">◇ <span>Rules</span></button>
       </nav>
       <div class="sidebar-note">A private record of what came home.</div>
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="eyebrow">HOUSEHOLD GROCERIES</div><h1 id="page-title">Receipts</h1></div>
+        <div><div class="eyebrow">HOUSEHOLD GROCERIES</div><h1 id="page-title">Home</h1></div>
         <button class="upload-button" id="open-upload">＋ Add receipt</button>
       </header>
-      <section id="receipts-view" class="view">
+      <section id="home-view" class="view">
+        <div class="hero"><div><div class="eyebrow">YOUR GROCERY LEDGER</div><h2>Know what you brought home.</h2><p>Save the receipt. See what you spend. Learn which repeat purchases are changing in price.</p></div><button class="hero-action" id="home-add-receipt">＋ Capture a receipt</button></div>
+        <div class="metric-grid" id="home-metrics"></div>
+        <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
+      </section>
+      <section id="receipts-view" class="view" hidden>
         <div class="intro"><p>Every trip, in one place.</p><span>Upload a receipt now. Review the details when processing finishes.</span></div>
-        <div class="section-head"><h2>Recent receipts</h2><span id="receipt-count">0 receipts</span></div>
+        <div class="toolbar"><label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label><label>Status<select id="receipt-status-filter"><option value="all">All receipts</option><option value="needs-review">Needs review</option><option value="confirmed">Confirmed</option></select></label></div>
+        <div class="section-head"><h2>Receipt history</h2><span id="receipt-count">0 receipts</span></div>
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
@@ -41,13 +49,27 @@
           </form>
         </div>
       </section>
+      <section id="insights-view" class="view" hidden>
+        <div class="intro"><p>Make sense of the everyday.</p><span>Insights use only confirmed purchases and the item details you saved.</span></div>
+        <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
+        <div class="metric-grid" id="insight-metrics"></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
+        <section class="surface product-section"><div class="section-head"><div><div class="eyebrow">PRICE HISTORY</div><h2>Repeat purchases</h2></div><span id="product-count"></span></div><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><div id="product-list"></div></section>
+      </section>
+      <section id="product-view" class="view" hidden>
+        <button class="text-button" id="back-to-insights">← Insights</button>
+        <div class="review-heading"><div><div class="eyebrow">ITEM PRICE HISTORY</div><h2 id="product-title">Item</h2></div><span id="product-unit" class="status"></span></div>
+        <div class="metric-grid" id="product-metrics"></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">OVER TIME</div><h2>Price per unit</h2></div></div><div id="price-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SAME ITEM</div><h2>Stores</h2></div></div><div id="product-stores"></div></section></div>
+        <section class="surface product-section"><div class="section-head"><h2>Purchases</h2><span id="product-purchase-count"></span></div><div id="product-purchases"></div></section>
+      </section>
       <section id="rules-view" class="view" hidden>
         <div class="intro"><p>Teach the ledger once.</p><span>Rules will identify repeat purchases after OCR is connected. They never change a confirmed purchase automatically.</span></div>
         <div class="rules-layout"><form id="rule-form" class="rule-form"><h2>Create a rule</h2><label>Store (optional)<input name="merchant" placeholder="Leave blank for any store"></label><label>Printed text or code<input name="match_text" required placeholder="e.g. APPLES HONEYCRISP"></label><label>Readable name<input name="name" required placeholder="Honeycrisp apples"></label><label>Category<select name="category" required><option>Fruit</option><option>Vegetables</option><option>Meat</option><option>Dairy</option><option>Grains</option><option>Snacks & sweets</option><option>Beverages</option><option>Pantry</option><option>Frozen food</option><option>Household</option><option>Other</option></select></label><button class="primary-button" type="submit">Save rule</button><span id="rule-message" role="status"></span></form><div><div class="section-head"><h2>Saved rules</h2><span id="rule-count">0 rules</span></div><div id="rule-list" class="rule-list"></div></div></div>
       </section>
     </main>
   </div>
-  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
+  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
   <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><div><div class="eyebrow">NEW PURCHASE</div><h2>Add a receipt</h2></div><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><p>Take a clear photo of the entire receipt. A grocery photo is optional and kept for your own reference.</p><label class="file-pick">Receipt photo <strong>Choose or take a photo</strong><input id="receipt-file" type="file" accept="image/jpeg,image/png,image/heic,image/heif" capture="environment" required></label><label class="file-pick">Groceries photo <span>Optional</span><strong>Choose or take a photo</strong><input id="groceries-file" type="file" accept="image/jpeg,image/png,image/heic,image/heif" capture="environment"></label><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
   <script src="/app.js" defer></script>
 </body>

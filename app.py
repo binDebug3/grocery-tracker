@@ -105,6 +105,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
             with store.connect(DATA_DIR) as connection:
                 self.send_json(HTTPStatus.OK, store.list_receipts(connection))
             return
+        if path == "/api/insights":
+            with store.connect(DATA_DIR) as connection:
+                self.send_json(
+                    HTTPStatus.OK,
+                    store.list_insight_purchases(connection),
+                )
+            return
         if path == "/api/rules":
             with store.connect(DATA_DIR) as connection:
                 self.send_json(HTTPStatus.OK, store.list_rules(connection))
@@ -234,7 +241,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    """Run the local-only development server.
+    """Run the grocery prototype server.
 
     Returns
     -------
@@ -242,12 +249,13 @@ def main() -> None:
         The server runs until interrupted.
     """
     parser = argparse.ArgumentParser(description="Local grocery receipt prototype")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     with store.connect(DATA_DIR):
         pass
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), GroceryHandler)
-    print(f"Grocery prototype: http://127.0.0.1:{args.port}")
+    server = ThreadingHTTPServer((args.host, args.port), GroceryHandler)
+    print(f"Grocery prototype listening on {args.host}:{args.port}")
     server.serve_forever()
 
 
