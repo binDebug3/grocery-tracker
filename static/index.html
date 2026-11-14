@@ -42,9 +42,10 @@
         <div class="review-layout">
           <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap image to open full size</span></div><a id="receipt-image-link" target="_blank" rel="noopener"><img id="receipt-image" alt="Original receipt"></a><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong><span>For your reference</span></div><a id="groceries-image-link" target="_blank" rel="noopener"><img id="groceries-image" alt="Optional photo of purchased groceries"></a></div></div>
           <form id="review-form" class="review-form">
+            <section id="ocr-panel" class="ocr-panel" hidden><div class="photo-head"><strong>Recognized text</strong><span id="ocr-engine"></span></div><p id="ocr-message"></p><pre id="ocr-lines"></pre></section>
             <div class="panel-head"><div><h3>Purchase details</h3><p>Confirm what is printed on the receipt.</p></div></div>
             <div class="field-grid"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label>Purchase date<input name="purchased_at" type="date"></label><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label><label>Total<input name="total" inputmode="decimal" placeholder="0.00"></label></div>
-            <div class="items-head"><div><h3>Purchased items</h3><p>OCR suggestions will appear here later. Add items manually for now.</p></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
+            <div class="items-head"><div><h3>Purchased items</h3><p>Use the receipt and recognized text to confirm each item.</p></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
             <div id="item-list"></div>
             <div class="form-footer"><span id="save-message" role="status"></span><button type="submit" class="primary-button">Confirm purchase</button></div>
           </form>

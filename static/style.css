@@ -99,3 +99,5 @@
   .toolbar .search-field { max-width: none; width: 100%; }
   .coverage { width: 100%; margin-left: 0; padding-bottom: 0; }
 }
+
+.ocr-panel{margin:0 0 24px;background:#f4f7f1;border:1px solid #dce5da;border-radius:12px;padding:15px}.ocr-panel p{font-size:12px;color:#65776a}.ocr-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5;max-height:300px;overflow:auto;margin-bottom:0}

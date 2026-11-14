@@ -66,9 +66,63 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             category TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS ocr_results (
+            id TEXT PRIMARY KEY,
+            receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+            engine TEXT NOT NULL,
+            engine_version TEXT NOT NULL,
+            status TEXT NOT NULL,
+            lines_json TEXT NOT NULL,
+            error TEXT NOT NULL DEFAULT '',
+            extracted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ocr_results_receipt_time
+        ON ocr_results(receipt_id, extracted_at);
         """
     )
     return connection
+
+
+def save_ocr_result(
+    connection: sqlite3.Connection,
+    receipt_id: str,
+    engine: str,
+    engine_version: str,
+    lines: list[dict[str, Any]],
+    error: str = "",
+) -> None:
+    """Save an OCR attempt without changing confirmed purchase data.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Receipt identifier.
+    engine : str
+        OCR implementation name.
+    engine_version : str
+        Installed OCR version.
+    lines : list[dict[str, Any]]
+        Recognized text lines with positions and confidence.
+    error : str
+        Processing error, if recognition failed.
+    """
+    connection.execute(
+        "INSERT INTO ocr_results "
+        "(id, receipt_id, engine, engine_version, status, lines_json, error) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(uuid.uuid4()),
+            receipt_id,
+            engine,
+            engine_version,
+            "failed" if error else "completed",
+            json.dumps(lines),
+            error,
+        ),
+    )
+    connection.commit()
 
 
 def save_image(data_dir: Path, encoded: str) -> str:
@@ -224,6 +278,16 @@ def get_receipt(
             (receipt_id,),
         )
     ]
+    ocr_row = connection.execute(
+        "SELECT engine, engine_version, status, lines_json, error, extracted_at "
+        "FROM ocr_results WHERE receipt_id = ? "
+        "ORDER BY extracted_at DESC, rowid DESC LIMIT 1",
+        (receipt_id,),
+    ).fetchone()
+    result["ocr"] = None
+    if ocr_row is not None:
+        result["ocr"] = dict(ocr_row)
+        result["ocr"]["lines"] = json.loads(result["ocr"].pop("lines_json"))
     return result
 
 

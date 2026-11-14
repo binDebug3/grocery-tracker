@@ -260,6 +260,12 @@ async function openReceipt(id) {
     const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl; document.querySelector('#receipt-image-link').href = receiptUrl;
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) { const url = `/${receipt.groceries_image}`; document.querySelector('#groceries-image').src = url; document.querySelector('#groceries-image-link').href = url; }
+    const ocrPanel = document.querySelector('#ocr-panel'); ocrPanel.hidden = !receipt.ocr;
+    if (receipt.ocr) {
+      document.querySelector('#ocr-engine').textContent = `${receipt.ocr.engine} ${receipt.ocr.engine_version}`;
+      document.querySelector('#ocr-message').textContent = receipt.ocr.status === 'failed' ? 'Text recognition failed. Review the original image.' : 'Machine-read text; verify against the image.';
+      document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
+    }
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem);
     document.querySelector('#save-message').textContent = ''; showView('review');
   } catch (error) { alert(error.message); }
