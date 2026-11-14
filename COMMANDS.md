@@ -3,7 +3,11 @@
 Run these from the repository root on a machine with Docker Compose. These commands manage the local prototype only; they do not deploy it to VM 101. Its published port binds to host loopback, and its named volume contains the receipt database and images.
 
 1. Validate configuration: `docker compose -f hosts/vm-docker/services/grocery/compose.yml config -q`.
-2. Build and start: `docker compose -f hosts/vm-docker/services/grocery/compose.yml up -d --build`.
+2. Build and start with `stewfam start grocery`, or use its documented Compose command:
+
+   ```sh
+   sudo docker compose -f hosts/vm-docker/services/grocery/compose.yml up -d --build
+   ```
 3. Check status: `docker compose -f hosts/vm-docker/services/grocery/compose.yml ps`.
 4. Check the page: `curl -f http://127.0.0.1:8877/` (use the `GROCERY_PORT` value if changed).
 5. Read recent logs: `docker compose -f hosts/vm-docker/services/grocery/compose.yml logs --tail=50 grocery`.

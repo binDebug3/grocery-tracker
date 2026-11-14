@@ -14,7 +14,7 @@ Set `GROCERY_DATA_DIR` to put the SQLite prototype database and images outside t
 
 ## Run with Docker
 
-From the repository root, run `docker compose -f hosts/vm-docker/services/grocery/compose.yml up -d --build` and open `http://127.0.0.1:8877`. Set `GROCERY_PORT` before the command to choose another host port. The Compose service publishes to host loopback only because this prototype has no authentication. Its `grocery_data` volume contains both SQLite and images; preserve that volume when rebuilding or stopping the container, and back it up as one set. The Docker volume is separate from any data used by a direct `python app.py` run. See [COMMANDS.md](COMMANDS.md) for checks and shutdown.
+From the repository root, run `stewfam start grocery` and open `http://127.0.0.1:8877`. Set `GROCERY_PORT` before the command to choose another host port. The Compose service publishes to host loopback only because this prototype has no authentication. Its `grocery_data` volume contains both SQLite and images; preserve that volume when rebuilding or stopping the container, and back it up as one set. The Docker volume is separate from any data used by a direct `python app.py` run. See [COMMANDS.md](COMMANDS.md) for checks and shutdown.
 
 The Compose service runs the upload and manual review site without Temporal. The optional worker remains available for a later, separately configured Temporal server. Do not publish this unauthenticated prototype to a LAN or reverse proxy.
 
