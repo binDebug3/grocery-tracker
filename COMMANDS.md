@@ -10,7 +10,7 @@ Run these from the repository root on VM 101. Before startup, confirm the Authen
    sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml up -d --build
    ```
 4. Check that the app, worker, Temporal, PostgreSQL, and OAuth2 Proxy are running and health checks pass: `sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml ps`.
-5. Check the private URL: `curl -I https://grocery.stewfam.net/` should redirect an unsigned client to login. Test a real browser login and upload using both Camera and Photos. The new receipt should move from `uploaded` to `needs_review` with recognized text, editable field suggestions, and a subtotal plus tax check; confirmed purchases remain unchanged until saved. The first run adds nullable `tax_cents` to the existing receipt table.
+5. Check the private URL: `curl -I https://grocery.stewfam.net/` should redirect an unsigned client to login. Test a real browser login and upload using both Camera and Photos. The new receipt should move from `uploaded` to `needs_review` with recognized text, editable field suggestions, OCR score cues, and a subtotal plus tax check; confirmed purchases remain unchanged until saved. On iPhone, test the enlarged photo's close button, swipe-down dismissal, and pinch zoom. The first run adds nullable `tax_cents` to the existing receipt table.
 6. Read recent logs: `sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml logs --tail=50`.
 7. Stop the containers: `sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml down`.
 

@@ -40,7 +40,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [value for value in texts if value]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-2",
+        "parser_version": "heuristic-3",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -77,7 +77,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         if location and not result["city"]:
             result["city"], result["state"], result["zip_code"] = location.groups()
     tax_amounts: list[int] = []
-    for text in rows:
+    for text, _ in rows:
         amount = AMOUNT.search(text)
         if not amount:
             continue
@@ -93,12 +93,13 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     if tax_amounts:
         result["tax_cents"] = sum(tax_amounts)
     first_purchase = 0
-    for index, text in enumerate(rows):
+    for index, (text, _) in enumerate(rows):
         if AMOUNT.search(text) and not EXCLUDE.search(text):
             first_purchase = index
             break
     pending_name = ""
-    for text in rows[first_purchase:]:
+    pending_confidence: float | None = None
+    for text, row_confidence in rows[first_purchase:]:
         if re.search(r"\b(?:SUBTOTAL|TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE):
             break
         amount = AMOUNT.search(text)
@@ -109,6 +110,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 candidate
             ):
                 pending_name = candidate
+                pending_confidence = row_confidence
             continue
         if EXCLUDE.search(text) or DATE.search(text):
             continue
@@ -122,6 +124,12 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             name = pending_name
             quantity = weight.group(1).replace(",", ".")
             unit = "lb"
+            if pending_confidence is not None:
+                row_confidence = (
+                    min(row_confidence, pending_confidence)
+                    if row_confidence is not None
+                    else pending_confidence
+                )
         if not name or not re.search(r"[A-Z]", name, re.IGNORECASE):
             continue
         result["items"].append(
@@ -132,13 +140,15 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 "quantity": quantity,
                 "unit": unit,
                 "price_cents": _cents(amount.group(1)),
+                "ocr_confidence": row_confidence,
             }
         )
         pending_name = ""
+        pending_confidence = None
     return result
 
 
-def _group_rows(lines: list[dict[str, Any]]) -> list[str]:
+def _group_rows(lines: list[dict[str, Any]]) -> list[tuple[str, float | None]]:
     """Join OCR boxes printed on the same horizontal receipt row.
 
     Parameters
@@ -148,39 +158,53 @@ def _group_rows(lines: list[dict[str, Any]]) -> list[str]:
 
     Returns
     -------
-    list[str]
-        Text rows in vertical reading order.
+    list[tuple[str, float | None]]
+        Text rows and their lowest available OCR score in reading order.
     """
-    positioned: list[tuple[float, float, str]] = []
-    unpositioned: list[str] = []
+    positioned: list[tuple[float, float, str, float | None]] = []
+    unpositioned: list[tuple[str, float | None]] = []
     for line in lines:
         value = str(line.get("text", "")).strip()
         if not value:
             continue
+        score_value = line.get("confidence")
+        score = (
+            round(float(score_value), 4)
+            if isinstance(score_value, (int, float))
+            and not isinstance(score_value, bool)
+            and 0 <= score_value <= 1
+            else None
+        )
         box = line.get("box")
         if not isinstance(box, list) or not box:
-            unpositioned.append(value)
+            unpositioned.append((value, score))
             continue
         try:
             y = sum(float(point[1]) for point in box) / len(box)
             x = min(float(point[0]) for point in box)
         except (IndexError, TypeError, ValueError):
-            unpositioned.append(value)
+            unpositioned.append((value, score))
             continue
-        positioned.append((y, x, value))
+        positioned.append((y, x, value, score))
     if not positioned:
         return unpositioned
     positioned.sort()
-    groups: list[list[tuple[float, float, str]]] = []
+    groups: list[list[tuple[float, float, str, float | None]]] = []
     for entry in positioned:
         if not groups or entry[0] - groups[-1][0][0] > 24:
             groups.append([entry])
         else:
             groups[-1].append(entry)
-    rows = [
-        " ".join(value for _, _, value in sorted(group, key=lambda item: item[1]))
-        for group in groups
-    ]
+    rows = []
+    for group in groups:
+        ordered = sorted(group, key=lambda item: item[1])
+        scores = [score for _, _, _, score in ordered if score is not None]
+        rows.append(
+            (
+                " ".join(value for _, _, value, _ in ordered),
+                min(scores) if scores else None,
+            )
+        )
     return rows + unpositioned
 
 

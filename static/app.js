@@ -245,8 +245,13 @@ function itemField(name, value, fieldClass, type = 'text') {
 function addItem(item = {}) {
   const editor = document.createElement('div'); editor.className = 'item-editor';
   const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
+  if (item.ocr_confidence != null) {
+    const level = item.ocr_confidence >= 0.9 ? 'clear' : 'check';
+    const cue = label('●', 'confidence-cue'); cue.dataset.level = level; cue.title = `OCR text score ${Math.round(item.ocr_confidence * 100)}%`; cue.setAttribute('aria-label', cue.title); main.append(cue);
+    editor.dataset.confidence = level;
+  }
   main.append(itemField('Item', item.name || '', 'item-name'));
-  main.append(itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'));
+  const price = itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'); price.insertBefore(label('$', 'money-prefix'), price.querySelector('input')); main.append(price);
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); main.append(remove); editor.append(main);
   const meta = document.createElement('div'); meta.className = 'item-meta';
   meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
@@ -254,14 +259,31 @@ function addItem(item = {}) {
   const category = document.createElement('label'); category.className = 'item-category'; category.append(label('Category', 'item-field-label'));
   const select = document.createElement('select'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select);
   meta.append(category); editor.append(meta);
-  editor.dataset.rawName = item.raw_name || item.name || ''; document.querySelector('#item-list').append(editor); updateItems();
+  editor.dataset.rawName = item.raw_name || item.name || '';
+  function markEdited() { if (editor.dataset.confidence && editor.dataset.confidence !== 'edited') { editor.dataset.confidence = 'edited'; const cue = editor.querySelector('.confidence-cue'); cue.dataset.level = 'edited'; cue.title = 'Edited after OCR'; cue.setAttribute('aria-label', cue.title); updateConfidenceSummary(); } }
+  editor.addEventListener('input', markEdited);
+  editor.addEventListener('change', markEdited);
+  document.querySelector('#item-list').append(editor); updateItems();
 }
 
 function updateItems() {
   const editors = [...document.querySelectorAll('.item-editor')];
   document.querySelector('#item-count').textContent = `(${editors.length})`;
   editors.forEach((editor, index) => { editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`; });
+  updateConfidenceSummary();
   updateReceiptCheck();
+}
+
+function updateConfidenceSummary() {
+  const editors = [...document.querySelectorAll('.item-editor')];
+  const check = editors.filter(editor => editor.dataset.confidence === 'check').length;
+  const clear = editors.filter(editor => editor.dataset.confidence === 'clear').length;
+  const edited = editors.filter(editor => editor.dataset.confidence === 'edited').length;
+  const parts = [];
+  if (clear) parts.push(`${clear} clear OCR read${clear === 1 ? '' : 's'}`);
+  if (check) parts.push(`${check} to check`);
+  if (edited) parts.push(`${edited} edited`);
+  document.querySelector('#confidence-summary').textContent = parts.length ? parts.join(' · ') : 'Check each item against the receipt';
 }
 
 function updateReceiptCheck() {
@@ -270,15 +292,21 @@ function updateReceiptCheck() {
   const total = cents(form.elements.total.value);
   const tax = form.elements.tax.value === '' ? null : cents(form.elements.tax.value);
   const panel = document.querySelector('#receipt-check');
-  if (!prices.length || total === null || prices.includes(null)) { panel.textContent = 'Add item prices and a receipt total to check the math.'; panel.dataset.state = 'pending'; return; }
+  const summary = document.querySelector('#receipt-check-summary');
+  const detail = document.querySelector('#receipt-check-detail');
+  if (!prices.length || total === null || prices.includes(null)) { summary.textContent = 'Totals need item prices and a receipt total'; detail.textContent = ''; panel.dataset.state = 'pending'; return; }
   const subtotal = prices.reduce((sum, price) => sum + price, 0);
   const expected = subtotal + (tax || 0);
   const difference = total - expected;
   const taxText = tax === null ? 'tax unknown' : `tax ${money(tax)}`;
   const printedSubtotal = currentReceipt?.suggestions?.subtotal_cents;
   const subtotalDifference = printedSubtotal == null ? 0 : subtotal - printedSubtotal;
-  panel.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ` · Difference ${money(Math.abs(difference))}; check discounts or fees` : ' · Matches'}${subtotalDifference ? ` · Printed subtotal differs by ${money(Math.abs(subtotalDifference))}` : ''}`;
+  summary.textContent = difference || subtotalDifference ? `Check totals · ${money(Math.abs(difference || subtotalDifference))} difference` : tax === null ? 'Check tax against receipt' : '✓ Matches receipt total';
+  detail.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ' · Check discounts or fees' : ''}${subtotalDifference ? ` · Printed subtotal differs by ${money(Math.abs(subtotalDifference))}` : ''}`;
+  const previousState = panel.dataset.state;
   panel.dataset.state = difference || subtotalDifference ? 'mismatch' : tax === null ? 'pending' : 'match';
+  if (panel.dataset.state === 'mismatch') panel.open = true;
+  else if (previousState === 'mismatch') panel.open = false;
 }
 
 function renderOcr(receipt) {
@@ -287,6 +315,19 @@ function renderOcr(receipt) {
   document.querySelector('#ocr-engine').textContent = `${receipt.ocr.engine} ${receipt.ocr.engine_version}`;
   document.querySelector('#ocr-message').textContent = receipt.ocr.status === 'failed' ? 'Text recognition failed. Review the original image.' : 'Machine-read text; verify against the image.';
   document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
+}
+
+function updateLocationSummary() {
+  const form = document.querySelector('#review-form');
+  const city = form.elements.city.value.trim(); const state = form.elements.state.value.trim();
+  document.querySelector('#location-summary').textContent = [city, state].filter(Boolean).join(', ') || 'Add address';
+}
+
+function updateFieldAttention() {
+  const form = document.querySelector('#review-form');
+  for (const name of ['merchant', 'purchased_at', 'total']) {
+    form.elements[name].closest('label').classList.toggle('needs-attention', !form.elements[name].value);
+  }
 }
 
 function applySuggestions(receipt) {
@@ -299,6 +340,9 @@ function applySuggestions(receipt) {
   if (!form.elements.total.value && suggestions.total_cents != null) form.elements.total.value = (suggestions.total_cents / 100).toFixed(2);
   if (!form.elements.tax.value && suggestions.tax_cents != null) form.elements.tax.value = (suggestions.tax_cents / 100).toFixed(2);
   if (!document.querySelector('#item-list').children.length) suggestions.items.forEach(addItem);
+  updateLocationSummary();
+  updateFieldAttention();
+  if (['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value)) document.querySelector('#location-details').open = false;
   updateReceiptCheck();
 }
 
@@ -326,13 +370,16 @@ async function openReceipt(id) {
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
     form.elements.total.value = receipt.total_cents == null ? '' : (receipt.total_cents / 100).toFixed(2);
     form.elements.tax.value = receipt.tax_cents == null ? '' : (receipt.tax_cents / 100).toFixed(2);
-    const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl; document.querySelector('#receipt-image-link').href = receiptUrl;
+    const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl;
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
-    if (receipt.groceries_image) { const url = `/${receipt.groceries_image}`; document.querySelector('#groceries-image').src = url; document.querySelector('#groceries-image-link').href = url; }
+    if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}`;
     renderOcr(receipt);
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
     reviewFormDirty = false;
     applySuggestions(receipt);
+    updateLocationSummary();
+    updateFieldAttention();
+    document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
     document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
     if (['uploaded', 'processing'].includes(receipt.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
@@ -379,13 +426,45 @@ document.querySelector('#receipt-status-filter').addEventListener('change', rend
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
 document.querySelector('#add-item').addEventListener('click', () => { reviewFormDirty = true; addItem(); });
-document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); });
+document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); });
 document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); });
 document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) reviewFormDirty = true; });
 const dialog = document.querySelector('#upload-dialog');
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
 document.querySelector('#home-add-receipt').addEventListener('click', () => dialog.showModal());
 document.querySelector('#close-upload').addEventListener('click', () => dialog.close());
+const imageDialog = document.querySelector('#image-dialog');
+const expandedImage = document.querySelector('#expanded-image');
+let viewerScale = 1; let viewerX = 0; let viewerY = 0;
+let touchStart = null; let pinchDistance = 0; let pinchScale = 1; let swipeDistance = 0;
+function updateViewer() { expandedImage.style.transform = `translate(${viewerX}px, ${viewerY}px) scale(${viewerScale})`; }
+function openImage(source, description) {
+  expandedImage.src = source; expandedImage.alt = description;
+  viewerScale = 1; viewerX = 0; viewerY = 0; swipeDistance = 0; updateViewer(); imageDialog.showModal();
+}
+function touchDistance(touches) { return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY); }
+document.querySelector('#receipt-image-button').addEventListener('click', () => openImage(document.querySelector('#receipt-image').src, 'Enlarged receipt'));
+document.querySelector('#groceries-image-button').addEventListener('click', () => openImage(document.querySelector('#groceries-image').src, 'Enlarged groceries'));
+document.querySelector('#close-image').addEventListener('click', () => imageDialog.close());
+imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
+imageDialog.addEventListener('touchstart', event => {
+  if (event.touches.length === 2) { pinchDistance = touchDistance(event.touches); pinchScale = viewerScale; touchStart = null; }
+  else if (event.touches.length === 1) { touchStart = {x: event.touches[0].clientX, y: event.touches[0].clientY, offsetX: viewerX, offsetY: viewerY}; swipeDistance = 0; }
+}, {passive: true});
+imageDialog.addEventListener('touchmove', event => {
+  if (event.touches.length === 2 && pinchDistance) { event.preventDefault(); viewerScale = Math.max(1, Math.min(4, pinchScale * touchDistance(event.touches) / pinchDistance)); if (viewerScale === 1) { viewerX = 0; viewerY = 0; } updateViewer(); return; }
+  if (event.touches.length !== 1 || !touchStart) return;
+  const dx = event.touches[0].clientX - touchStart.x; const dy = event.touches[0].clientY - touchStart.y;
+  if (viewerScale > 1) { event.preventDefault(); viewerX = touchStart.offsetX + dx; viewerY = touchStart.offsetY + dy; updateViewer(); }
+  else if (dy > 0 && Math.abs(dx) < 90) { event.preventDefault(); swipeDistance = dy; expandedImage.style.transform = `translateY(${Math.min(dy, 150)}px)`; }
+}, {passive: false});
+imageDialog.addEventListener('touchend', event => {
+  if (event.touches.length) return;
+  if (viewerScale === 1 && swipeDistance > 110) imageDialog.close();
+  else updateViewer();
+  swipeDistance = 0; touchStart = null; pinchDistance = 0;
+});
+expandedImage.addEventListener('dblclick', () => { viewerScale = 1; viewerX = 0; viewerY = 0; updateViewer(); });
 document.querySelectorAll('[data-file-target]').forEach(button => button.addEventListener('click', () => {
   document.querySelector(`#${button.dataset.fileTarget}-${button.dataset.fileSource === 'camera' ? 'camera' : 'file'}`).click();
 }));
