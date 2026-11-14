@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import catalog
 from receipt_parser import parse_lines
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
@@ -78,6 +79,17 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             item_key TEXT NOT NULL,
             category TEXT NOT NULL,
             PRIMARY KEY (merchant, item_key)
+        );
+        CREATE TABLE IF NOT EXISTS item_names (
+            merchant TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            name TEXT NOT NULL,
+            PRIMARY KEY (merchant, item_key)
+        );
+        CREATE TABLE IF NOT EXISTS receipt_enrichment (
+            receipt_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE,
+            status TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS ocr_results (
             id TEXT PRIMARY KEY,
@@ -352,13 +364,39 @@ def get_receipt(
         result["ocr"] = dict(ocr_row)
         result["ocr"]["lines"] = json.loads(result["ocr"].pop("lines_json"))
     result["suggestions"] = None
+    enrichment = connection.execute(
+        "SELECT status FROM receipt_enrichment WHERE receipt_id = ?", (receipt_id,)
+    ).fetchone()
+    result["catalog_status"] = str(enrichment["status"]) if enrichment else None
     if result["ocr"] and result["ocr"]["status"] == "completed":
         suggestions = parse_lines(result["ocr"]["lines"])
         for item in suggestions["items"]:
-            rule = match_rule(connection, suggestions["merchant"], item["raw_name"])
+            merchant = suggestions["merchant"]
+            remembered_name = name_for_item(
+                connection, merchant, item["item_code"], item["raw_name"]
+            )
+            rule = match_rule(connection, merchant, item["raw_name"], item["item_code"])
+            product = (
+                catalog.best_catalog_name(
+                    item["raw_name"],
+                    item["item_code"],
+                    local_catalog_products(connection, item["item_code"]),
+                )
+                if item["item_code"]
+                else None
+            )
             if rule:
-                item["name"] = rule["name"]
                 item["category"] = rule["category"]
+            if remembered_name:
+                item["name"] = remembered_name
+                item["name_source"] = "remembered"
+            elif rule:
+                item["name"] = rule["name"]
+                item["name_source"] = "rule"
+            elif product:
+                item["name"] = product["name"]
+                item["name_source"] = product["source"]
+                item["name_match_score"] = product["score"]
             remembered = category_for_item(
                 connection,
                 suggestions["merchant"],
@@ -369,6 +407,85 @@ def get_receipt(
                 item["category"] = remembered
         result["suggestions"] = suggestions
     return result
+
+
+def name_for_item(
+    connection: sqlite3.Connection, merchant: str, item_code: str, raw_name: str
+) -> str | None:
+    """Find a name explicitly remembered for a store and item.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    merchant : str
+        Receipt merchant.
+    item_code : str
+        Printed code, if present.
+    raw_name : str
+        Printed description.
+
+    Returns
+    -------
+    str | None
+        Preferred name when a matching correction exists.
+    """
+    keys = [f"code:{item_code}"] if item_code else []
+    keys.append(f"text:{raw_name.strip().casefold()}")
+    for key in keys:
+        row = connection.execute(
+            "SELECT name FROM item_names WHERE merchant = ? AND item_key = ?",
+            (merchant.strip().casefold(), key),
+        ).fetchone()
+        if row:
+            return str(row["name"])
+    return None
+
+
+def local_catalog_products(
+    connection: sqlite3.Connection, printed_code: str
+) -> list[dict[str, str]]:
+    """Read indexed products for a printed code and safe repair.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    printed_code : str
+        OCR code.
+
+    Returns
+    -------
+    list[dict[str, str]]
+        Local candidate products.
+    """
+    database = connection.execute("PRAGMA database_list").fetchone()
+    if database is None:
+        return []
+    return catalog.lookup_products(Path(str(database[2])).parent, printed_code)
+
+
+def set_catalog_status(
+    connection: sqlite3.Connection, receipt_id: str, status: str
+) -> None:
+    """Record asynchronous catalog enrichment progress.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Receipt being enriched.
+    status : str
+        Processing state.
+    """
+    connection.execute(
+        "INSERT INTO receipt_enrichment (receipt_id, status) VALUES (?, ?) "
+        "ON CONFLICT(receipt_id) DO UPDATE SET status=excluded.status, "
+        "updated_at=CURRENT_TIMESTAMP",
+        (receipt_id, status),
+    )
+    connection.commit()
 
 
 def category_for_item(
@@ -475,6 +592,7 @@ def save_review(
     if tax is not None and (not isinstance(tax, int) or tax < 0):
         raise ValueError("Tax must be a nonnegative number of cents")
     clean_items = []
+    remembered_items = []
     merchant = str(payload.get("merchant", ""))[:200]
     for item in items:
         if not isinstance(item, dict):
@@ -501,6 +619,10 @@ def save_review(
                 str(item.get("unit", "each"))[:30],
                 price,
             )
+        )
+        remembered_items.append(
+            item.get("remember_name") is True
+            and name != str(item.get("raw_name", name)).strip()
         )
     fields = (
         merchant,
@@ -529,6 +651,17 @@ def save_review(
                 (str(uuid.uuid4()), receipt_id, position, *item),
             )
             raw_name, item_code, _, category, _, _, _ = item
+            if remembered_items[position]:
+                name_key = (
+                    f"code:{item_code}"
+                    if item_code
+                    else f"text:{raw_name.strip().casefold()}"
+                )
+                connection.execute(
+                    "INSERT INTO item_names VALUES (?, ?, ?) "
+                    "ON CONFLICT(merchant, item_key) DO UPDATE SET name=excluded.name",
+                    (merchant.strip().casefold(), name_key, item[2]),
+                )
             item_key = (
                 f"code:{item_code}"
                 if item_code
@@ -643,7 +776,10 @@ def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:
 
 
 def match_rule(
-    connection: sqlite3.Connection, merchant: str, raw_name: str
+    connection: sqlite3.Connection,
+    merchant: str,
+    raw_name: str,
+    item_code: str = "",
 ) -> dict[str, Any] | None:
     """Find the best enabled rule for a printed line.
 
@@ -655,6 +791,8 @@ def match_rule(
         Printed merchant name.
     raw_name : str
         Printed item description or code.
+    item_code : str
+        Separately extracted printed code.
 
     Returns
     -------
@@ -667,7 +805,10 @@ def match_rule(
         rule
         for rule in candidates
         if rule["enabled"]
-        and rule["match_text"].casefold() in normalized
+        and (
+            rule["match_text"].casefold() in normalized
+            or (item_code and rule["match_text"] in item_code)
+        )
         and (not rule["merchant"] or rule["merchant"].casefold() == merchant.casefold())
     ]
     matches.sort(

@@ -27,6 +27,7 @@ let reviewFormDirty = false;
 let receipts = [];
 let purchases = [];
 let ruleSuggestions = {merchant: [], match_text: [], name: []};
+const catalogRequests = new Set();
 const selectedPhotos = {receipt: null, groceries: null};
 const selectedPhotoUrls = {receipt: null, groceries: null};
 
@@ -285,8 +286,17 @@ function addItem(item = {}) {
   newCategory.addEventListener('blur', finishCategory);
   newCategory.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishCategory(); } });
   meta.append(category); editor.append(meta);
+  const remember = document.createElement('label'); remember.className = 'item-remember'; remember.hidden = true;
+  const rememberBox = document.createElement('input'); rememberBox.type = 'checkbox'; remember.append(rememberBox, label('Remember this name for next time'));
+  editor.append(remember);
   editor.dataset.rawName = item.raw_name || item.name || '';
   editor.dataset.itemCode = item.item_code || '';
+  editor.dataset.initialName = item.name || '';
+  const nameInput = editor.querySelector('.item-name input');
+  nameInput.addEventListener('input', () => {
+    remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
+    if (remember.hidden) rememberBox.checked = false;
+  });
   function markEdited() { if (editor.dataset.confidence && editor.dataset.confidence !== 'edited') { editor.dataset.confidence = 'edited'; const cue = editor.querySelector('.confidence-cue'); cue.dataset.level = 'edited'; cue.title = 'Edited after OCR'; cue.setAttribute('aria-label', cue.title); updateConfidenceSummary(); } }
   editor.addEventListener('input', markEdited);
   editor.addEventListener('change', markEdited);
@@ -309,7 +319,7 @@ function reviewPayload() {
   if ((form.elements.total.value && total === null) || (form.elements.tax.value && tax === null)) return null;
   const items = [...document.querySelectorAll('.item-editor')].map(editor => {
     const name = editor.querySelector('.item-name input').value.trim();
-    return {raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
+    return {raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, remember_name: editor.querySelector('.item-remember input').checked, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
   });
   if (items.some(item => !item.name || item.price_cents === null || item.category === '__new__')) return null;
   const payload = {items, total_cents: total, tax_cents: tax};
@@ -318,7 +328,7 @@ function reviewPayload() {
 }
 
 function savedReviewPayload(receipt) {
-  const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, item_code: item.item_code || '', name: item.name, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
+  const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, item_code: item.item_code || '', name: item.name, remember_name: false, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
   for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = receipt[name] || '';
   return payload;
 }
@@ -408,12 +418,27 @@ function applySuggestions(receipt) {
   }
   if (!form.elements.total.value && suggestions.total_cents != null) form.elements.total.value = (suggestions.total_cents / 100).toFixed(2);
   if (!form.elements.tax.value && suggestions.tax_cents != null) form.elements.tax.value = (suggestions.tax_cents / 100).toFixed(2);
-  if (!document.querySelector('#item-list').children.length) suggestions.items.forEach(addItem);
+  const editors = [...document.querySelectorAll('.item-editor')];
+  if (!editors.length) suggestions.items.forEach(addItem);
+  else if (editors.length === suggestions.items.length) editors.forEach((editor, index) => {
+    const name = suggestions.items[index].name;
+    editor.querySelector('.item-name input').value = name;
+    editor.dataset.initialName = name;
+  });
   updateLocationSummary();
   updateFieldAttention();
   if (['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value)) document.querySelector('#location-details').open = false;
   updateReceiptCheck();
   updateConfirmButton();
+}
+
+async function startCatalogLookup(receipt) {
+  if (receipt.status !== 'needs_review' || !receipt.suggestions || (receipt.catalog_status && receipt.catalog_status !== 'failed') || catalogRequests.has(receipt.id)) return;
+  if (!receipt.suggestions.items.some(item => item.item_code)) return;
+  catalogRequests.add(receipt.id);
+  document.querySelector('#save-message').textContent = 'Looking up product names…';
+  try { await request(`/api/receipts/${receipt.id}/catalog`, {method: 'POST', body: '{}'}); }
+  catch (error) { catalogRequests.delete(receipt.id); document.querySelector('#save-message').textContent = error.message; }
 }
 
 async function pollReceipt(id) {
@@ -422,11 +447,15 @@ async function pollReceipt(id) {
     const updated = await request(`/api/receipts/${id}`);
     if (currentReceipt?.id !== id) return;
     currentReceipt = updated;
+    if (['complete', 'failed'].includes(updated.catalog_status)) catalogRequests.delete(id);
     renderOcr(updated);
     updateProcessingBanner(updated);
     applySuggestions(updated);
-    if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt suggestions are ready to check against the image.';
-    if (['uploaded', 'processing'].includes(updated.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
+    if (!updated.catalog_status) startCatalogLookup(updated);
+    if (updated.catalog_status === 'complete') document.querySelector('#save-message').textContent = reviewFormDirty ? 'Product names are ready; reopen this receipt to see them without losing edits.' : 'Check product names against the receipt.';
+    else if (updated.catalog_status === 'failed') document.querySelector('#save-message').textContent = 'Name lookup failed. Reopen this receipt to retry.';
+    else if (updated.status === 'needs_review' && !catalogRequests.has(id)) document.querySelector('#save-message').textContent = 'Receipt suggestions are ready to check against the image.';
+    if (['uploaded', 'processing'].includes(updated.status) || (updated.status === 'needs_review' && (updated.catalog_status === 'processing' || catalogRequests.has(id)))) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) {
     reviewPollTimer = setTimeout(() => pollReceipt(id), 10000);
   }
@@ -455,7 +484,8 @@ async function openReceipt(id) {
     document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
     updateConfirmButton();
     document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
-    if (['uploaded', 'processing'].includes(receipt.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
+    startCatalogLookup(receipt);
+    if (['uploaded', 'processing'].includes(receipt.status) || (receipt.status === 'needs_review' && (receipt.catalog_status === 'processing' || catalogRequests.has(id)))) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
 }
 
@@ -588,7 +618,7 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   if (!payload) { message.textContent = 'Complete item names and prices before saving.'; return; }
   if (event.currentTarget.querySelector('[type=submit]').disabled) return;
   const wasConfirmed = currentReceipt.status === 'confirmed';
-  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = wasConfirmed ? 'Changes saved.' : 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); updateConfirmButton(); }
+  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = wasConfirmed ? 'Changes saved.' : 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); document.querySelectorAll('.item-editor').forEach(editor => { editor.querySelector('.item-remember input').checked = false; editor.querySelector('.item-remember').hidden = true; editor.dataset.initialName = editor.querySelector('.item-name input').value.trim(); }); updateConfirmButton(); }
   catch (error) { message.textContent = error.message; }
 });
 document.querySelector('#rule-form').addEventListener('submit', async event => {

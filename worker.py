@@ -8,9 +8,10 @@ import os
 from contextlib import suppress
 from pathlib import Path
 
+import catalog
 import ocr
 import store
-from receipt_workflow import ReceiptWorkflow
+from receipt_workflow import CatalogWorkflow, ReceiptWorkflow
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
@@ -105,6 +106,22 @@ async def request_review(receipt_id: str) -> None:
         )
 
 
+@activity.defn
+async def enrich_catalog(receipt_id: str) -> None:
+    """Check a local product index without uploading receipt content.
+
+    Parameters
+    ----------
+    receipt_id : str
+        Receipt awaiting name suggestions.
+    """
+    await asyncio.to_thread(
+        catalog.enrich_receipt,
+        DATA_DIR,
+        receipt_id,
+    )
+
+
 async def reconcile_uploads(client: Client) -> None:
     """Queue receipts saved while Temporal was unavailable.
 
@@ -144,8 +161,13 @@ async def serve() -> None:
     worker = Worker(
         client,
         task_queue="grocery-receipts",
-        workflows=[ReceiptWorkflow],
-        activities=[prepare_receipt, extract_receipt_text, request_review],
+        workflows=[ReceiptWorkflow, CatalogWorkflow],
+        activities=[
+            prepare_receipt,
+            extract_receipt_text,
+            request_review,
+            enrich_catalog,
+        ],
         max_concurrent_activities=1,
     )
     reconciler = asyncio.create_task(reconcile_uploads(client))

@@ -35,3 +35,23 @@ class ReceiptWorkflow:
             receipt_id,
             start_to_close_timeout=timedelta(seconds=30),
         )
+
+
+@workflow.defn
+class CatalogWorkflow:
+    """Enrich saved OCR with public product names asynchronously."""
+
+    @workflow.run
+    async def run(self, receipt_id: str) -> None:
+        """Look up product codes for one receipt.
+
+        Parameters
+        ----------
+        receipt_id : str
+            Receipt awaiting review.
+        """
+        await workflow.execute_activity(
+            "enrich_catalog",
+            receipt_id,
+            start_to_close_timeout=timedelta(minutes=10),
+        )

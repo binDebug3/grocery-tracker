@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,6 +58,43 @@ def queue_receipt(receipt_id: str) -> None:
             )
         except TemporalError as error:
             raise RuntimeError("Temporal request failed") from error
+
+    asyncio.run(start())
+
+
+def queue_catalog(receipt_id: str, retry: bool = False) -> None:
+    """Start a durable product-code lookup for a saved receipt.
+
+    Parameters
+    ----------
+    receipt_id : str
+        Receipt awaiting name suggestions.
+    retry : bool
+        Whether a previous lookup failed and needs a fresh workflow ID.
+    """
+    address = os.environ.get("GROCERY_TEMPORAL_ADDRESS")
+    if not address:
+        raise RuntimeError("Catalog lookup requires Temporal")
+
+    async def start() -> None:
+        """Submit one idempotent catalog workflow."""
+        from receipt_workflow import CatalogWorkflow
+        from temporalio.client import Client
+        from temporalio.common import WorkflowIDConflictPolicy
+        from temporalio.exceptions import TemporalError
+
+        try:
+            client = await Client.connect(address)
+            suffix = f"-{uuid.uuid4().hex[:8]}" if retry else ""
+            await client.start_workflow(
+                CatalogWorkflow.run,
+                receipt_id,
+                id=f"grocery-catalog-{receipt_id}{suffix}",
+                task_queue="grocery-receipts",
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        except TemporalError as error:
+            raise RuntimeError("Temporal catalog request failed") from error
 
     asyncio.run(start())
 
@@ -225,6 +263,34 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 with store.connect(DATA_DIR) as connection:
                     rule_id = store.create_rule(connection, payload)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
+                return
+            if path.startswith("/api/receipts/") and path.endswith("/catalog"):
+                receipt_id = path.removeprefix("/api/receipts/").removesuffix(
+                    "/catalog"
+                )
+                with store.connect(DATA_DIR) as connection:
+                    receipt = store.get_receipt(connection, receipt_id)
+                if receipt is None:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
+                    return
+                if receipt["status"] != "needs_review" or not receipt["suggestions"]:
+                    self.send_json(HTTPStatus.CONFLICT, {"error": "OCR is not ready"})
+                    return
+                if receipt["catalog_status"] == "complete":
+                    self.send_json(HTTPStatus.OK, {"status": "complete"})
+                    return
+                try:
+                    queue_catalog(
+                        receipt_id, retry=receipt["catalog_status"] == "failed"
+                    )
+                except (OSError, RuntimeError, TimeoutError) as error:
+                    self.log_error("Catalog workflow start failed: %s", error)
+                    self.send_json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "Name lookup is temporarily unavailable"},
+                    )
+                    return
+                self.send_json(HTTPStatus.ACCEPTED, {"status": "processing"})
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
