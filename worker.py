@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 
@@ -11,11 +13,14 @@ import ocr
 import store
 from temporalio import activity, workflow
 from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import TemporalError
 from temporalio.worker import Worker
 
 DATA_DIR = Path(
     os.environ.get("GROCERY_DATA_DIR", Path(__file__).resolve().parent / "data")
 )
+LOGGER = logging.getLogger(__name__)
 
 
 @activity.defn
@@ -135,6 +140,32 @@ class ReceiptWorkflow:
         )
 
 
+async def reconcile_uploads(client: Client) -> None:
+    """Queue receipts saved while Temporal was unavailable.
+
+    Parameters
+    ----------
+    client : Client
+        Connected Temporal client.
+    """
+    while True:
+        with store.connect(DATA_DIR) as connection:
+            receipt_ids = store.list_uploaded_receipt_ids(connection)
+        for receipt_id in receipt_ids:
+            try:
+                await client.start_workflow(
+                    ReceiptWorkflow.run,
+                    receipt_id,
+                    id=f"grocery-receipt-{receipt_id}",
+                    task_queue="grocery-receipts",
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+            except (OSError, TemporalError) as error:
+                LOGGER.warning("Could not queue saved receipt: %s", error)
+                break
+        await asyncio.sleep(60)
+
+
 async def serve() -> None:
     """Connect to Temporal and process receipt workflows.
 
@@ -150,8 +181,15 @@ async def serve() -> None:
         task_queue="grocery-receipts",
         workflows=[ReceiptWorkflow],
         activities=[prepare_receipt, extract_receipt_text, request_review],
+        max_concurrent_activities=1,
     )
-    await worker.run()
+    reconciler = asyncio.create_task(reconcile_uploads(client))
+    try:
+        await worker.run()
+    finally:
+        reconciler.cancel()
+        with suppress(asyncio.CancelledError):
+            await reconciler
 
 
 if __name__ == "__main__":

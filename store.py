@@ -215,6 +215,25 @@ def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:
+    """Find saved receipts that have not entered processing.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    list[str]
+        Receipt identifiers awaiting a workflow.
+    """
+    rows = connection.execute(
+        "SELECT id FROM receipts WHERE status = 'uploaded' ORDER BY uploaded_at"
+    ).fetchall()
+    return [str(row["id"]) for row in rows]
+
+
 def list_insight_purchases(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     """Read confirmed purchases and lines for local analytics views.
 

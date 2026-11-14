@@ -5,6 +5,7 @@ services:
     build:
       context: ../../../..
       dockerfile: hosts/vm-docker/services/grocery/Dockerfile
+      target: app
     restart: unless-stopped
     init: true
     read_only: true
@@ -13,6 +14,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       GROCERY_DATA_DIR: /data
+      GROCERY_TEMPORAL_ADDRESS: temporal:7233
     networks: [backend]
     volumes:
       - grocery_data:/data
@@ -21,6 +23,62 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  ocr-worker:
+    build:
+      context: ../../../..
+      dockerfile: hosts/vm-docker/services/grocery/Dockerfile
+      target: worker
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GROCERY_DATA_DIR: /data
+      GROCERY_TEMPORAL_ADDRESS: temporal:7233
+    depends_on:
+      temporal:
+        condition: service_healthy
+    networks: [backend]
+    volumes:
+      - grocery_data:/data
+
+  temporal-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${GROCERY_TEMPORAL_DB_PASSWORD:?Set the Temporal database password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [backend]
+    volumes:
+      - temporal_data:/var/lib/postgresql/data
+
+  temporal:
+    image: temporalio/auto-setup:1.29.6
+    restart: unless-stopped
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${GROCERY_TEMPORAL_DB_PASSWORD:?Set the Temporal database password}
+      POSTGRES_SEEDS: temporal-db
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 7233"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    networks: [backend]
 
   oauth2-proxy:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
@@ -54,3 +112,4 @@ networks:
 
 volumes:
   grocery_data:
+  temporal_data:

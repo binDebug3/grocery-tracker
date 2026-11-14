@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.13-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GROCERY_DATA_DIR=/data
 WORKDIR /app
@@ -11,8 +11,21 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
 COPY hosts/vm-docker/services/grocery/app.py /app/app.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py
 COPY hosts/vm-docker/services/grocery/worker.py /app/worker.py
+COPY hosts/vm-docker/services/grocery/ocr.py /app/ocr.py
 COPY hosts/vm-docker/services/grocery/static/ /app/static/
 
 USER 10001:10001
+
+FROM base AS worker
+
+USER root
+COPY hosts/vm-docker/services/grocery/requirements-ocr.txt /app/requirements-ocr.txt
+RUN pip install --no-cache-dir -r /app/requirements-ocr.txt \
+    && rapidocr download_models
+USER 10001:10001
+CMD ["python", "/app/worker.py"]
+
+FROM base AS app
+
 EXPOSE 8765
 CMD ["python", "/app/app.py", "--host", "0.0.0.0"]

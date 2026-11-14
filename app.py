@@ -42,15 +42,21 @@ def queue_receipt(receipt_id: str) -> None:
             The workflow is started asynchronously.
         """
         from temporalio.client import Client
+        from temporalio.common import WorkflowIDConflictPolicy
+        from temporalio.exceptions import TemporalError
         from worker import ReceiptWorkflow
 
-        client = await Client.connect(address)
-        await client.start_workflow(
-            ReceiptWorkflow.run,
-            receipt_id,
-            id=f"grocery-receipt-{receipt_id}",
-            task_queue="grocery-receipts",
-        )
+        try:
+            client = await Client.connect(address)
+            await client.start_workflow(
+                ReceiptWorkflow.run,
+                receipt_id,
+                id=f"grocery-receipt-{receipt_id}",
+                task_queue="grocery-receipts",
+                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            )
+        except TemporalError as error:
+            raise RuntimeError("Temporal request failed") from error
 
     asyncio.run(start())
 
