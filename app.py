@@ -122,6 +122,10 @@ class GroceryHandler(BaseHTTPRequestHandler):
             with store.connect(DATA_DIR) as connection:
                 self.send_json(HTTPStatus.OK, store.list_rules(connection))
             return
+        if path == "/api/categories":
+            with store.connect(DATA_DIR) as connection:
+                self.send_json(HTTPStatus.OK, store.list_categories(connection))
+            return
         if path == "/api/rule-suggestions":
             with store.connect(DATA_DIR) as connection:
                 self.send_json(HTTPStatus.OK, store.list_rule_suggestions(connection))

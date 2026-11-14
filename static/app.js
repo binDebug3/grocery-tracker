@@ -6,7 +6,21 @@ const views = {
   product: document.querySelector('#product-view'),
   rules: document.querySelector('#rules-view'),
 };
-const categories = ['Fruit', 'Vegetables', 'Meat', 'Dairy', 'Grains', 'Snacks & sweets', 'Beverages', 'Pantry', 'Frozen food', 'Household', 'Other', 'Uncategorized'];
+let categories = ['Fruit', 'Vegetables', 'Meat', 'Dairy', 'Grains', 'Snacks & sweets', 'Beverages', 'Pantry', 'Frozen food', 'Household', 'Other', 'Uncategorized'];
+
+function ensureCategory(name) {
+  if (categories.some(category => category.toLowerCase() === name.toLowerCase())) return categories.find(category => category.toLowerCase() === name.toLowerCase());
+  categories.push(name);
+  document.querySelectorAll('.item-category select, #rule-form [name=category]').forEach(select => {
+    const option = document.createElement('option'); option.value = name; option.textContent = name;
+    select.add(option, select.querySelector('[value="__new__"]'));
+  });
+  return name;
+}
+
+async function loadCategories() {
+  for (const name of await request('/api/categories')) ensureCategory(name);
+}
 let currentReceipt = null;
 let reviewPollTimer = null;
 let reviewFormDirty = false;
@@ -258,8 +272,20 @@ function addItem(item = {}) {
   meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
   const category = document.createElement('label'); category.className = 'item-category'; category.append(label('Category', 'item-field-label'));
   const select = document.createElement('select'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select);
+  const newOption = document.createElement('option'); newOption.value = '__new__'; newOption.textContent = '＋ New category'; select.append(newOption);
+  const newCategory = document.createElement('input'); newCategory.type = 'text'; newCategory.maxLength = 80; newCategory.placeholder = 'Category name'; newCategory.hidden = true; category.append(newCategory);
+  select.addEventListener('change', () => { if (select.value === '__new__') { newCategory.hidden = false; newCategory.focus(); } });
+  function finishCategory() {
+    if (newCategory.hidden) return;
+    const name = newCategory.value.trim(); newCategory.hidden = true; newCategory.value = '';
+    select.value = name ? ensureCategory(name) : 'Uncategorized';
+    reviewFormDirty = true; updateConfirmButton();
+  }
+  newCategory.addEventListener('blur', finishCategory);
+  newCategory.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishCategory(); } });
   meta.append(category); editor.append(meta);
   editor.dataset.rawName = item.raw_name || item.name || '';
+  editor.dataset.itemCode = item.item_code || '';
   function markEdited() { if (editor.dataset.confidence && editor.dataset.confidence !== 'edited') { editor.dataset.confidence = 'edited'; const cue = editor.querySelector('.confidence-cue'); cue.dataset.level = 'edited'; cue.title = 'Edited after OCR'; cue.setAttribute('aria-label', cue.title); updateConfidenceSummary(); } }
   editor.addEventListener('input', markEdited);
   editor.addEventListener('change', markEdited);
@@ -282,16 +308,16 @@ function reviewPayload() {
   if ((form.elements.total.value && total === null) || (form.elements.tax.value && tax === null)) return null;
   const items = [...document.querySelectorAll('.item-editor')].map(editor => {
     const name = editor.querySelector('.item-name input').value.trim();
-    return {raw_name: editor.dataset.rawName || name, name, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
+    return {raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
   });
-  if (items.some(item => !item.name || item.price_cents === null)) return null;
+  if (items.some(item => !item.name || item.price_cents === null || item.category === '__new__')) return null;
   const payload = {items, total_cents: total, tax_cents: tax};
   for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = form.elements[name].value;
   return payload;
 }
 
 function savedReviewPayload(receipt) {
-  const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, name: item.name, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
+  const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, item_code: item.item_code || '', name: item.name, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
   for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = receipt[name] || '';
   return payload;
 }
@@ -399,6 +425,7 @@ async function pollReceipt(id) {
 async function openReceipt(id) {
   try {
     clearTimeout(reviewPollTimer);
+    await loadCategories();
     currentReceipt = await request(`/api/receipts/${id}`);
     const receipt = currentReceipt;
     const form = document.querySelector('#review-form');

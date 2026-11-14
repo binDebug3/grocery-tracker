@@ -113,3 +113,4 @@
 @media(max-width:650px){.review-primary-fields{grid-template-columns:minmax(0,1fr) 132px}.review-primary-fields .purchase-date input{font-size:12px}.photo-column img{max-height:125px}.item-main .item-price{flex-basis:76px}.confidence-cue{left:22px}.item-meta{margin-top:4px}.item-editor{padding:8px 0}}
 .review-primary-fields .needs-attention input,.review-primary-fields .needs-attention .money-input{border-color:#dba46d;background:#fffaf5}
 .primary-button:disabled{cursor:default;background:#e4eae2;color:#5f7666}
+.item-category input:not([hidden]){display:block;width:100%;margin-top:4px;background:#fff;border:1px solid #9fc9a5;color:#243429}

@@ -33,6 +33,9 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(data_dir / "grocery.sqlite")
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    existing_categories = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_categories'"
+    ).fetchone()
     connection.executescript(
         """
         CREATE TABLE IF NOT EXISTS receipts (
@@ -55,6 +58,7 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
             position INTEGER NOT NULL,
             raw_name TEXT NOT NULL,
+            item_code TEXT NOT NULL DEFAULT '',
             name TEXT NOT NULL,
             category TEXT NOT NULL,
             quantity TEXT NOT NULL,
@@ -68,6 +72,12 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             name TEXT NOT NULL,
             category TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS item_categories (
+            merchant TEXT NOT NULL,
+            item_key TEXT NOT NULL,
+            category TEXT NOT NULL,
+            PRIMARY KEY (merchant, item_key)
         );
         CREATE TABLE IF NOT EXISTS ocr_results (
             id TEXT PRIMARY KEY,
@@ -89,6 +99,31 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     }
     if "tax_cents" not in columns:
         connection.execute("ALTER TABLE receipts ADD COLUMN tax_cents INTEGER")
+    item_columns = {
+        str(row["name"])
+        for row in connection.execute("PRAGMA table_info(items)").fetchall()
+    }
+    if "item_code" not in item_columns:
+        connection.execute(
+            "ALTER TABLE items ADD COLUMN item_code TEXT NOT NULL DEFAULT ''"
+        )
+    if existing_categories is None:
+        for row in connection.execute(
+            "SELECT r.merchant, i.raw_name, i.category FROM items i "
+            "JOIN receipts r ON r.id = i.receipt_id "
+            "WHERE i.category != 'Uncategorized' "
+            "ORDER BY r.uploaded_at, i.rowid"
+        ):
+            connection.execute(
+                "INSERT INTO item_categories VALUES (?, ?, ?) "
+                "ON CONFLICT(merchant, item_key) DO UPDATE SET category=excluded.category",
+                (
+                    str(row["merchant"]).strip().casefold(),
+                    f"text:{str(row['raw_name']).strip().casefold()}",
+                    row["category"],
+                ),
+            )
+        connection.commit()
     return connection
 
 
@@ -324,8 +359,89 @@ def get_receipt(
             if rule:
                 item["name"] = rule["name"]
                 item["category"] = rule["category"]
+            remembered = category_for_item(
+                connection,
+                suggestions["merchant"],
+                item["item_code"],
+                item["raw_name"],
+            )
+            if remembered:
+                item["category"] = remembered
         result["suggestions"] = suggestions
     return result
+
+
+def category_for_item(
+    connection: sqlite3.Connection, merchant: str, item_code: str, raw_name: str
+) -> str | None:
+    """Find a category confirmed for this store and printed item.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    merchant : str
+        Receipt merchant.
+    item_code : str
+        Printed product code, if present.
+    raw_name : str
+        Printed item label.
+
+    Returns
+    -------
+    str | None
+        Remembered category, or None when no exact match exists.
+    """
+    keys = []
+    if item_code:
+        keys.append(f"code:{item_code}")
+    if raw_name.strip():
+        keys.append(f"text:{raw_name.strip().casefold()}")
+    for key in keys:
+        row = connection.execute(
+            "SELECT category FROM item_categories WHERE merchant = ? AND item_key = ?",
+            (merchant.strip().casefold(), key),
+        ).fetchone()
+        if row:
+            return str(row["category"])
+    return None
+
+
+def list_categories(connection: sqlite3.Connection) -> list[str]:
+    """List available built-in and user-created categories.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+
+    Returns
+    -------
+    list[str]
+        Category names for receipt review.
+    """
+    defaults = {
+        "Fruit",
+        "Vegetables",
+        "Meat",
+        "Dairy",
+        "Grains",
+        "Snacks & sweets",
+        "Beverages",
+        "Pantry",
+        "Frozen food",
+        "Household",
+        "Other",
+        "Uncategorized",
+    }
+    saved = {
+        str(row["category"])
+        for row in connection.execute(
+            "SELECT category FROM item_categories UNION SELECT category FROM items "
+            "UNION SELECT category FROM rules"
+        )
+    }
+    return sorted(defaults | saved, key=str.casefold)
 
 
 def save_review(
@@ -359,6 +475,7 @@ def save_review(
     if tax is not None and (not isinstance(tax, int) or tax < 0):
         raise ValueError("Tax must be a nonnegative number of cents")
     clean_items = []
+    merchant = str(payload.get("merchant", ""))[:200]
     for item in items:
         if not isinstance(item, dict):
             raise TypeError("Each item must be an object")
@@ -368,18 +485,25 @@ def save_review(
         name = str(item.get("name", "")).strip()
         if not name:
             raise ValueError("Each item needs a name")
+        item_code = str(item.get("item_code", ""))[:14]
+        if item_code and (not item_code.isdigit() or len(item_code) < 11):
+            raise ValueError("Item codes must contain 11 to 14 digits")
+        category = str(item.get("category", "Uncategorized")).strip()[:80]
+        if not category:
+            raise ValueError("Each item needs a category")
         clean_items.append(
             (
                 str(item.get("raw_name", name))[:200],
+                item_code,
                 name[:200],
-                str(item.get("category", "Uncategorized"))[:80],
+                category,
                 str(item.get("quantity", "1"))[:30],
                 str(item.get("unit", "each"))[:30],
                 price,
             )
         )
     fields = (
-        str(payload.get("merchant", ""))[:200],
+        merchant,
         str(payload.get("purchased_at", ""))[:40],
         str(payload.get("street", ""))[:200],
         str(payload.get("city", ""))[:100],
@@ -399,9 +523,28 @@ def save_review(
         connection.execute("DELETE FROM items WHERE receipt_id=?", (receipt_id,))
         for position, item in enumerate(clean_items):
             connection.execute(
-                "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO items (id, receipt_id, position, raw_name, item_code, "
+                "name, category, quantity, unit, price_cents) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (str(uuid.uuid4()), receipt_id, position, *item),
             )
+            raw_name, item_code, _, category, _, _, _ = item
+            item_key = (
+                f"code:{item_code}"
+                if item_code
+                else f"text:{raw_name.strip().casefold()}"
+            )
+            if category == "Uncategorized":
+                connection.execute(
+                    "DELETE FROM item_categories WHERE merchant = ? AND item_key = ?",
+                    (merchant.strip().casefold(), item_key),
+                )
+            else:
+                connection.execute(
+                    "INSERT INTO item_categories VALUES (?, ?, ?) "
+                    "ON CONFLICT(merchant, item_key) DO UPDATE SET category=excluded.category",
+                    (merchant.strip().casefold(), item_key, category),
+                )
     return True
 
 

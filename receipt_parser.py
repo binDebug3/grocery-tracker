@@ -21,6 +21,7 @@ EXCLUDE = re.compile(
     r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY)\b",
     re.IGNORECASE,
 )
+ITEM_CODE = re.compile(r"\b\d{11,14}\b")
 
 
 def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -98,23 +99,28 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             first_purchase = index
             break
     pending_name = ""
+    pending_code = ""
     pending_confidence: float | None = None
     for text, row_confidence in rows[first_purchase:]:
         if re.search(r"\b(?:SUBTOTAL|TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE):
             break
         amount = AMOUNT.search(text)
         if not amount:
+            code_match = ITEM_CODE.search(text)
             candidate = re.sub(r"\b\d{11,14}\b", "", text).strip()
             candidate = re.sub(r"\s+F{1,3}$", "", candidate).strip()
             if re.search(r"[A-Z]", candidate, re.IGNORECASE) and not EXCLUDE.search(
                 candidate
             ):
                 pending_name = candidate
+                pending_code = code_match.group() if code_match else ""
                 pending_confidence = row_confidence
             continue
         if EXCLUDE.search(text) or DATE.search(text):
             continue
         name = text[: amount.start()].strip(" .:-$")
+        code_match = ITEM_CODE.search(name)
+        item_code = code_match.group() if code_match else ""
         name = re.sub(r"\b\d{11,14}\b", "", name).strip()
         name = re.sub(r"\s+F{1,3}$", "", name).strip()
         quantity = "1"
@@ -122,6 +128,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         weight = re.match(r"^(\d+[.,]\d+)\s+[l1]b\b", name, re.IGNORECASE)
         if weight and pending_name:
             name = pending_name
+            item_code = pending_code
             quantity = weight.group(1).replace(",", ".")
             unit = "lb"
             if pending_confidence is not None:
@@ -135,6 +142,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         result["items"].append(
             {
                 "raw_name": name[:200],
+                "item_code": item_code,
                 "name": name[:200],
                 "category": "Uncategorized",
                 "quantity": quantity,
