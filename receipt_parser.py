@@ -9,11 +9,12 @@ from typing import Any
 AMOUNT = re.compile(r"(?:^|\s)\$?(\d{1,5}[.,]\d{2})\s*[A-Z]?$", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
 ADDRESS = re.compile(
-    r"^\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b",
+    r"^(?:\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b"
+    r"|\d{1,6}\s+[NSEW]\s+\d{1,6}\s+[NSEW]$)",
     re.IGNORECASE,
 )
 CITY_STATE = re.compile(
-    r"^([A-Z .'-]+),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?$", re.IGNORECASE
+    r"^([A-Z0 .'-]+),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?$", re.IGNORECASE
 )
 EXCLUDE = re.compile(
     r"\b(?:SUBTOTAL|TOTAL|TAX|BALANCE|CHANGE|CASH|CREDIT|DEBIT|VISA|"
@@ -41,7 +42,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [value for value in texts if value]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-3",
+        "parser_version": "heuristic-4",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -77,6 +78,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         location = CITY_STATE.match(text)
         if location and not result["city"]:
             result["city"], result["state"], result["zip_code"] = location.groups()
+            result["city"] = result["city"].replace("0", "O").strip()
     tax_amounts: list[int] = []
     for text, _ in rows:
         amount = AMOUNT.search(text)
@@ -93,6 +95,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             result["total_cents"] = _cents(amount.group(1))
     if tax_amounts:
         result["tax_cents"] = sum(tax_amounts)
+    result.update(_positioned_summary(lines))
     first_purchase = 0
     for index, (text, _) in enumerate(rows):
         if AMOUNT.search(text) and not EXCLUDE.search(text):
@@ -153,6 +156,84 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         )
         pending_name = ""
         pending_confidence = None
+    return result
+
+
+def _positioned_summary(lines: list[dict[str, Any]]) -> dict[str, int]:
+    """Recover summary amounts from OCR boxes with staggered label rows.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR text boxes with optional positions.
+
+    Returns
+    -------
+    dict[str, int]
+        Values supported by nearby boxes and, when possible, arithmetic.
+    """
+    labels: list[tuple[float, float, str]] = []
+    amounts: list[tuple[float, float, int]] = []
+    for line in lines:
+        box = line.get("box")
+        if not isinstance(box, list) or not box:
+            continue
+        try:
+            x = min(float(point[0]) for point in box)
+            y = sum(float(point[1]) for point in box) / len(box)
+        except (IndexError, TypeError, ValueError):
+            continue
+        text = str(line.get("text", "")).strip()
+        label = re.fullmatch(r"SUBTOTAL|TAX\d*|TOTAL(?:\s+DUE)?", text, re.IGNORECASE)
+        if label:
+            labels.append((y, x, label.group().upper()))
+            continue
+        amount = AMOUNT.fullmatch(text)
+        if amount:
+            amounts.append((y, x, _cents(amount.group(1))))
+    totals = [label for label in labels if label[2].startswith("TOTAL")]
+    if not totals:
+        return {}
+    total_label = max(totals)
+    nearby = [
+        amount
+        for amount in amounts
+        if amount[1] > total_label[1] + 80 and abs(amount[0] - total_label[0]) <= 30
+    ]
+    result: dict[str, int] = {}
+    if nearby:
+        result["total_cents"] = min(
+            nearby, key=lambda amount: abs(amount[0] - total_label[0])
+        )[2]
+    subtotals = [label for label in labels if label[2] == "SUBTOTAL"]
+    if not subtotals or "total_cents" not in result:
+        return result
+    subtotal_label = max(
+        (label for label in subtotals if label[0] < total_label[0]),
+        default=None,
+    )
+    if subtotal_label is None:
+        return result
+    taxes = sorted(
+        label
+        for label in labels
+        if label[2].startswith("TAX") and subtotal_label[0] < label[0] < total_label[0]
+    )
+    summary_amounts = sorted(
+        amount
+        for amount in amounts
+        if subtotal_label[0] - 100 <= amount[0] <= total_label[0] + 55
+        and amount[1]
+        > max(label[1] for label in [subtotal_label, *taxes, total_label]) + 80
+    )
+    width = len(taxes) + 2
+    for start in range(len(summary_amounts) - width + 1):
+        values = [amount[2] for amount in summary_amounts[start : start + width]]
+        if values[-1] == result["total_cents"] and sum(values[:-1]) == values[-1]:
+            result["subtotal_cents"] = values[0]
+            if taxes:
+                result["tax_cents"] = sum(values[1:-1])
+            break
     return result
 
 

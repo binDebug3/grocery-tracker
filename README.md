@@ -24,4 +24,4 @@ The Compose stack keeps PostgreSQL, Temporal gRPC, and the OCR worker on an inte
 
 ## Next slice
 
-The first iPhone receipt showed the OCR field suggestions after the updated deployment. Check every suggestion against the image before confirming. Exact store/code rules rename and categorize matching suggested items. OCR records never overwrite confirmed corrections on reprocessing. Keep sample receipts out of Git.
+The first iPhone receipt showed the OCR field suggestions after the updated deployment. The parser also handles directional street addresses, letter/zero city OCR mistakes, and receipt summaries whose amount boxes sit above their labels; it requires subtotal plus tax to reconcile with the total before accepting that combination. Check every suggestion against the image before confirming. Exact store/code rules rename and categorize matching suggested items. OCR records never overwrite confirmed corrections on reprocessing. Keep sample receipts out of Git.
