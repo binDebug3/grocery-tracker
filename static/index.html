@@ -25,6 +25,7 @@
         <div><h1 id="page-title">Home</h1></div>
         <button class="upload-button" id="open-upload">＋ Add receipt</button>
       </header>
+      <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
       <section id="home-view" class="view">
         <button class="hero-action home-capture" id="home-add-receipt">＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
@@ -37,6 +38,7 @@
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
+        <div id="processing-banner" class="processing-banner" role="status" hidden></div>
         <div class="review-layout">
           <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
           <form id="review-form" class="review-form">
@@ -70,7 +72,7 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
-  <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><h2>Add a receipt</h2><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><div class="photo-picker"><strong>Receipt photo</strong><div><button type="button" data-file-target="receipt" data-file-source="camera">Camera</button><button type="button" data-file-target="receipt" data-file-source="photos">Photos</button></div><span id="receipt-file-name">No photo selected</span><input id="receipt-camera" type="file" accept="image/*" capture="environment" hidden><input id="receipt-file" type="file" accept="image/*" hidden></div><div class="photo-picker"><strong>Groceries photo <small>optional</small></strong><div><button type="button" data-file-target="groceries" data-file-source="camera">Camera</button><button type="button" data-file-target="groceries" data-file-source="photos">Photos</button></div><span id="groceries-file-name">No photo selected</span><input id="groceries-camera" type="file" accept="image/*" capture="environment" hidden><input id="groceries-file" type="file" accept="image/*" hidden></div><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
+  <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><h2>Add a receipt</h2><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><div class="photo-picker"><strong>Receipt photo</strong><div id="receipt-preview" class="selected-photo-grid"></div><div class="photo-actions"><button type="button" data-file-target="receipt">＋ Add photo</button></div><input id="receipt-file" type="file" accept="image/*" hidden></div><div class="photo-picker"><strong>Groceries photo <small>optional</small></strong><div id="groceries-preview" class="selected-photo-grid"></div><div class="photo-actions"><button type="button" data-file-target="groceries">＋ Add photo</button></div><input id="groceries-file" type="file" accept="image/*" hidden></div><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
   <dialog id="image-dialog" aria-label="Photo viewer"><button type="button" id="close-image" aria-label="Close photo">×</button><div id="image-viewer"><img id="expanded-image" alt="Enlarged purchase photo"></div></dialog>
   <script src="/app.js" defer></script>
 </body>

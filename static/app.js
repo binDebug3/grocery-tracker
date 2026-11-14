@@ -28,6 +28,7 @@ let receipts = [];
 let purchases = [];
 let ruleSuggestions = {merchant: [], match_text: [], name: []};
 const selectedPhotos = {receipt: null, groceries: null};
+const selectedPhotoUrls = {receipt: null, groceries: null};
 
 function showView(name) {
   if (name !== 'review') clearTimeout(reviewPollTimer);
@@ -377,6 +378,14 @@ function renderOcr(receipt) {
   document.querySelector('#ocr-lines').textContent = receipt.ocr.lines.map(line => line.text).join('\n');
 }
 
+function updateProcessingBanner(receipt) {
+  const banner = document.querySelector('#processing-banner');
+  const message = receipt.status === 'uploaded' ? 'Photo saved. Waiting for receipt reading…' : receipt.status === 'processing' ? 'Reading receipt photo…' : receipt.ocr?.status === 'failed' ? 'Automatic reading failed. You can enter the details manually.' : '';
+  banner.hidden = !message;
+  banner.dataset.state = receipt.ocr?.status === 'failed' ? 'error' : 'processing';
+  banner.textContent = message;
+}
+
 function updateLocationSummary() {
   const form = document.querySelector('#review-form');
   const city = form.elements.city.value.trim(); const state = form.elements.state.value.trim();
@@ -414,6 +423,7 @@ async function pollReceipt(id) {
     if (currentReceipt?.id !== id) return;
     currentReceipt = updated;
     renderOcr(updated);
+    updateProcessingBanner(updated);
     applySuggestions(updated);
     if (updated.status === 'needs_review') document.querySelector('#save-message').textContent = 'Receipt suggestions are ready to check against the image.';
     if (['uploaded', 'processing'].includes(updated.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
@@ -436,6 +446,7 @@ async function openReceipt(id) {
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}`;
     renderOcr(receipt);
+    updateProcessingBanner(receipt);
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
     reviewFormDirty = false;
     applySuggestions(receipt);
@@ -528,25 +539,48 @@ imageDialog.addEventListener('touchend', event => {
   swipeDistance = 0; touchStart = null; pinchDistance = 0;
 });
 expandedImage.addEventListener('dblclick', () => { viewerScale = 1; viewerX = 0; viewerY = 0; updateViewer(); });
+function renderSelectedPhoto(target) {
+  const preview = document.querySelector(`#${target}-preview`); preview.replaceChildren();
+  const file = selectedPhotos[target];
+  if (selectedPhotoUrls[target]) URL.revokeObjectURL(selectedPhotoUrls[target]);
+  selectedPhotoUrls[target] = file ? URL.createObjectURL(file) : null;
+  if (!file) return;
+  const tile = document.createElement('div'); tile.className = 'selected-photo';
+  const open = document.createElement('button'); open.type = 'button'; open.className = 'selected-photo-open'; open.setAttribute('aria-label', `Open selected ${target} photo`);
+  const image = document.createElement('img'); image.src = selectedPhotoUrls[target]; image.alt = file.name; open.append(image);
+  const name = document.createElement('span'); name.textContent = file.name; open.append(name);
+  open.addEventListener('click', () => openImage(selectedPhotoUrls[target], `Selected ${target} photo`));
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove'; remove.textContent = '×'; remove.setAttribute('aria-label', `Remove selected ${target} photo`);
+  remove.addEventListener('click', () => { selectedPhotos[target] = null; document.querySelector(`#${target}-file`).value = ''; renderSelectedPhoto(target); });
+  tile.append(open, remove); preview.append(tile);
+}
+
 document.querySelectorAll('[data-file-target]').forEach(button => button.addEventListener('click', () => {
-  document.querySelector(`#${button.dataset.fileTarget}-${button.dataset.fileSource === 'camera' ? 'camera' : 'file'}`).click();
+  document.querySelector(`#${button.dataset.fileTarget}-file`).click();
 }));
 for (const target of ['receipt', 'groceries']) {
-  for (const source of ['camera', 'file']) document.querySelector(`#${target}-${source}`).addEventListener('change', event => {
+  document.querySelector(`#${target}-file`).addEventListener('change', event => {
     const file = event.currentTarget.files[0]; if (!file) return;
     selectedPhotos[target] = file;
-    document.querySelector(`#${target}-file-name`).textContent = file.name;
+    renderSelectedPhoto(target);
   });
 }
 document.querySelector('#upload-form').addEventListener('submit', async event => {
-  event.preventDefault(); const message = document.querySelector('#upload-message'); const button = event.currentTarget.querySelector('[type=submit]');
+  event.preventDefault(); const form = event.currentTarget; const message = document.querySelector('#upload-message'); const button = form.querySelector('[type=submit]');
   const receipt = selectedPhotos.receipt; const groceries = selectedPhotos.groceries;
   if (!receipt) { message.textContent = 'Choose or take a receipt photo.'; return; }
   if (receipt.size > 15 * 1024 * 1024 || (groceries && groceries.size > 15 * 1024 * 1024)) { message.textContent = 'Each image must be under 15 MB.'; return; }
-  button.disabled = true; message.textContent = 'Saving your photos…';
-  try { const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})}); dialog.close(); event.currentTarget.reset(); selectedPhotos.receipt = null; selectedPhotos.groceries = null; document.querySelector('#receipt-file-name').textContent = 'No photo selected'; document.querySelector('#groceries-file-name').textContent = 'No photo selected'; await loadReceipts(); await openReceipt(result.id); if (result.warning) document.querySelector('#save-message').textContent = result.warning; }
-  catch (error) { message.textContent = error.message; }
-  finally { button.disabled = false; }
+  button.disabled = true; message.textContent = ''; dialog.close();
+  document.querySelector('#upload-progress').hidden = false;
+  document.querySelector('#open-upload').disabled = true;
+  document.querySelector('#home-add-receipt').disabled = true;
+  try {
+    const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})});
+    form.reset(); selectedPhotos.receipt = null; selectedPhotos.groceries = null; renderSelectedPhoto('receipt'); renderSelectedPhoto('groceries');
+    await loadReceipts(); await openReceipt(result.id);
+    if (result.warning) document.querySelector('#save-message').textContent = result.warning;
+  } catch (error) { message.textContent = error.message; dialog.showModal(); }
+  finally { button.disabled = false; document.querySelector('#upload-progress').hidden = true; document.querySelector('#open-upload').disabled = false; document.querySelector('#home-add-receipt').disabled = false; }
 });
 document.querySelector('#review-form').addEventListener('submit', async event => {
   event.preventDefault(); if (!currentReceipt) return; const message = document.querySelector('#save-message');
