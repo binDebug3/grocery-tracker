@@ -272,6 +272,40 @@ function updateItems() {
   editors.forEach((editor, index) => { editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`; });
   updateConfidenceSummary();
   updateReceiptCheck();
+  updateConfirmButton();
+}
+
+function reviewPayload() {
+  const form = document.querySelector('#review-form');
+  const total = form.elements.total.value ? cents(form.elements.total.value) : null;
+  const tax = form.elements.tax.value ? cents(form.elements.tax.value) : null;
+  if ((form.elements.total.value && total === null) || (form.elements.tax.value && tax === null)) return null;
+  const items = [...document.querySelectorAll('.item-editor')].map(editor => {
+    const name = editor.querySelector('.item-name input').value.trim();
+    return {raw_name: editor.dataset.rawName || name, name, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
+  });
+  if (items.some(item => !item.name || item.price_cents === null)) return null;
+  const payload = {items, total_cents: total, tax_cents: tax};
+  for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = form.elements[name].value;
+  return payload;
+}
+
+function savedReviewPayload(receipt) {
+  const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, name: item.name, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
+  for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = receipt[name] || '';
+  return payload;
+}
+
+function updateConfirmButton() {
+  const button = document.querySelector('#review-form [type=submit]');
+  if (!currentReceipt) { button.disabled = true; button.textContent = 'Add details'; return; }
+  const payload = reviewPayload();
+  if (!payload) { button.disabled = true; button.textContent = 'Complete details'; return; }
+  if (currentReceipt.status === 'confirmed' && JSON.stringify(payload) === JSON.stringify(savedReviewPayload(currentReceipt))) {
+    button.disabled = true; button.textContent = 'Confirmed'; return;
+  }
+  button.disabled = false;
+  button.textContent = currentReceipt.status === 'confirmed' ? 'Save changes' : 'Confirm purchase';
 }
 
 function updateConfidenceSummary() {
@@ -344,6 +378,7 @@ function applySuggestions(receipt) {
   updateFieldAttention();
   if (['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value)) document.querySelector('#location-details').open = false;
   updateReceiptCheck();
+  updateConfirmButton();
 }
 
 async function pollReceipt(id) {
@@ -380,6 +415,7 @@ async function openReceipt(id) {
     updateLocationSummary();
     updateFieldAttention();
     document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
+    updateConfirmButton();
     document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
     if (['uploaded', 'processing'].includes(receipt.status)) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
@@ -426,8 +462,8 @@ document.querySelector('#receipt-status-filter').addEventListener('change', rend
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
 document.querySelector('#add-item').addEventListener('click', () => { reviewFormDirty = true; addItem(); });
-document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); });
-document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); });
+document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); updateConfirmButton(); });
+document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); updateConfirmButton(); });
 document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) reviewFormDirty = true; });
 const dialog = document.querySelector('#upload-dialog');
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
@@ -486,15 +522,12 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   finally { button.disabled = false; }
 });
 document.querySelector('#review-form').addEventListener('submit', async event => {
-  event.preventDefault(); if (!currentReceipt) return; const form = event.currentTarget; const message = document.querySelector('#save-message');
-  const total = form.elements.total.value ? cents(form.elements.total.value) : null;
-  if (form.elements.total.value && total === null) { message.textContent = 'Enter a valid total.'; return; }
-  const items = [...document.querySelectorAll('.item-editor')].map(editor => ({raw_name: editor.dataset.rawName || editor.querySelector('.item-name input').value, name: editor.querySelector('.item-name input').value, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)}));
-  if (items.some(item => item.price_cents === null)) { message.textContent = 'Enter valid item prices.'; return; }
-  const tax = form.elements.tax.value ? cents(form.elements.tax.value) : null;
-  if (form.elements.tax.value && tax === null) { message.textContent = 'Enter a valid tax amount.'; return; }
-  const payload = {items, total_cents: total, tax_cents: tax}; for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = form.elements[name].value;
-  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); }
+  event.preventDefault(); if (!currentReceipt) return; const message = document.querySelector('#save-message');
+  const payload = reviewPayload();
+  if (!payload) { message.textContent = 'Complete item names and prices before saving.'; return; }
+  if (event.currentTarget.querySelector('[type=submit]').disabled) return;
+  const wasConfirmed = currentReceipt.status === 'confirmed';
+  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = wasConfirmed ? 'Changes saved.' : 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); updateConfirmButton(); }
   catch (error) { message.textContent = error.message; }
 });
 document.querySelector('#rule-form').addEventListener('submit', async event => {
