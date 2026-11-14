@@ -6,12 +6,12 @@ import asyncio
 import logging
 import os
 from contextlib import suppress
-from datetime import timedelta
 from pathlib import Path
 
 import ocr
 import store
-from temporalio import activity, workflow
+from receipt_workflow import ReceiptWorkflow
+from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
@@ -102,41 +102,6 @@ async def request_review(receipt_id: str) -> None:
             "UPDATE receipts SET status='needs_review' WHERE id=? "
             "AND status!='confirmed'",
             (receipt_id,),
-        )
-
-
-@workflow.defn
-class ReceiptWorkflow:
-    """Persist each receipt's processing steps in Temporal."""
-
-    @workflow.run
-    async def run(self, receipt_id: str) -> None:
-        """Prepare an upload and hand it to review.
-
-        Parameters
-        ----------
-        receipt_id : str
-            Receipt identifier.
-
-        Returns
-        -------
-        None
-            The workflow completes after review is requested.
-        """
-        await workflow.execute_activity(
-            prepare_receipt,
-            receipt_id,
-            start_to_close_timeout=timedelta(seconds=30),
-        )
-        await workflow.execute_activity(
-            extract_receipt_text,
-            receipt_id,
-            start_to_close_timeout=timedelta(minutes=5),
-        )
-        await workflow.execute_activity(
-            request_review,
-            receipt_id,
-            start_to_close_timeout=timedelta(seconds=30),
         )
 
 

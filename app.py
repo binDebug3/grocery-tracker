@@ -41,10 +41,10 @@ def queue_receipt(receipt_id: str) -> None:
         None
             The workflow is started asynchronously.
         """
+        from receipt_workflow import ReceiptWorkflow
         from temporalio.client import Client
         from temporalio.common import WorkflowIDConflictPolicy
         from temporalio.exceptions import TemporalError
-        from worker import ReceiptWorkflow
 
         try:
             client = await Client.connect(address)

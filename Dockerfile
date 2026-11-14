@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
 COPY hosts/vm-docker/services/grocery/app.py /app/app.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py
 COPY hosts/vm-docker/services/grocery/worker.py /app/worker.py
+COPY hosts/vm-docker/services/grocery/receipt_workflow.py /app/receipt_workflow.py
 COPY hosts/vm-docker/services/grocery/ocr.py /app/ocr.py
 COPY hosts/vm-docker/services/grocery/static/ /app/static/
 
