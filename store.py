@@ -376,14 +376,16 @@ def get_receipt(
                 connection, merchant, item["item_code"], item["raw_name"]
             )
             rule = match_rule(connection, merchant, item["raw_name"], item["item_code"])
-            product = (
-                catalog.best_catalog_name(
-                    item["raw_name"],
-                    item["item_code"],
-                    local_catalog_products(connection, item["item_code"]),
-                )
+            products = (
+                local_catalog_products(connection, item["item_code"])
                 if item["item_code"]
-                else None
+                else []
+            )
+            candidate = catalog.catalog_candidate(
+                item["raw_name"], item["item_code"], products
+            )
+            product = catalog.best_catalog_name(
+                item["raw_name"], item["item_code"], products
             )
             if rule:
                 item["category"] = rule["category"]
@@ -397,6 +399,8 @@ def get_receipt(
                 item["name"] = product["name"]
                 item["name_source"] = product["source"]
                 item["name_match_score"] = product["score"]
+            elif candidate and not remembered_name and not rule:
+                item["catalog_candidate"] = candidate
             remembered = category_for_item(
                 connection,
                 suggestions["merchant"],

@@ -137,7 +137,8 @@ def name_match_score(raw_name: str, product: dict[str, str]) -> float:
     float
         Fraction of informative printed tokens corroborated by the catalog.
     """
-    printed = re.findall(r"[a-z]+|\d+", raw_name.casefold())
+    normalized = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", raw_name.casefold())
+    printed = re.findall(r"[a-z]+|\d+", normalized)
     printed = [word for word in printed if word not in SIZE_WORDS and len(word) > 1]
     if not printed:
         return 0.0
@@ -166,10 +167,10 @@ def name_match_score(raw_name: str, product: dict[str, str]) -> float:
     return matched / len(printed)
 
 
-def best_catalog_name(
+def catalog_candidate(
     raw_name: str, printed_code: str, products: list[dict[str, str]]
 ) -> dict[str, Any] | None:
-    """Choose a well-supported short name from cached catalog candidates.
+    """Find a plausible name without discarding useful receipt detail.
 
     Parameters
     ----------
@@ -183,7 +184,7 @@ def best_catalog_name(
     Returns
     -------
     dict[str, Any] | None
-        Proposed name and provenance when evidence is strong enough.
+        Candidate name and provenance when at least half the text agrees.
     """
     ranked = sorted(
         ((name_match_score(raw_name, product), product) for product in products),
@@ -197,15 +198,46 @@ def best_catalog_name(
     if not ranked:
         return None
     score, product = ranked[0]
-    threshold = 0.67 if product.get("code") == printed_code else 0.85
-    if score < threshold:
+    name = short_name(product)
+    receipt_words = set(re.findall(r"[a-z]+", raw_name.casefold()))
+    catalog_words = set(re.findall(r"[a-z]+", name.casefold()))
+    less_specific = catalog_words < receipt_words and all(
+        len(word) >= 4 for word in receipt_words
+    )
+    if score < 0.5 or name.casefold() == raw_name.casefold() or less_specific:
         return None
     return {
-        "name": short_name(product),
+        "name": name,
         "source": product["source"],
         "matched_code": product["code"],
         "score": round(score, 2),
     }
+
+
+def best_catalog_name(
+    raw_name: str, printed_code: str, products: list[dict[str, str]]
+) -> dict[str, Any] | None:
+    """Automatically use only a strongly corroborated candidate.
+
+    Parameters
+    ----------
+    raw_name : str
+        Printed item label.
+    printed_code : str
+        OCR product code.
+    products : list[dict[str, str]]
+        Local candidate products.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        Strong candidate, otherwise None.
+    """
+    candidate = catalog_candidate(raw_name, printed_code, products)
+    if candidate is None:
+        return None
+    threshold = 0.67 if candidate["matched_code"] == printed_code else 0.75
+    return candidate if candidate["score"] >= threshold else None
 
 
 def enrich_receipt(data_dir: Path, receipt_id: str) -> None:

@@ -22,7 +22,7 @@ EXCLUDE = re.compile(
     r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY)\b",
     re.IGNORECASE,
 )
-ITEM_CODE = re.compile(r"\b\d{11,14}\b")
+ITEM_CODE = re.compile(r"(?<!\d)\d{11,14}F?\b")
 
 
 def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -110,21 +110,21 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         amount = AMOUNT.search(text)
         if not amount:
             code_match = ITEM_CODE.search(text)
-            candidate = re.sub(r"\b\d{11,14}\b", "", text).strip()
+            candidate = ITEM_CODE.sub("", text).strip()
             candidate = re.sub(r"\s+F{1,3}$", "", candidate).strip()
             if re.search(r"[A-Z]", candidate, re.IGNORECASE) and not EXCLUDE.search(
                 candidate
             ):
                 pending_name = candidate
-                pending_code = code_match.group() if code_match else ""
+                pending_code = code_match.group().rstrip("F") if code_match else ""
                 pending_confidence = row_confidence
             continue
         if EXCLUDE.search(text) or DATE.search(text):
             continue
         name = text[: amount.start()].strip(" .:-$")
         code_match = ITEM_CODE.search(name)
-        item_code = code_match.group() if code_match else ""
-        name = re.sub(r"\b\d{11,14}\b", "", name).strip()
+        item_code = code_match.group().rstrip("F") if code_match else ""
+        name = ITEM_CODE.sub("", name).strip()
         name = re.sub(r"\s+F{1,3}$", "", name).strip()
         quantity = "1"
         unit = "each"

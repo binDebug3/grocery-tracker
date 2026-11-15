@@ -258,6 +258,16 @@ function itemField(name, value, fieldClass, type = 'text') {
   const input = document.createElement('input'); input.type = type; if (fieldClass === 'item-price') input.inputMode = 'decimal'; input.value = value ?? ''; wrapper.append(input); return wrapper;
 }
 
+function setCatalogCandidate(editor, item) {
+  const button = editor.querySelector('.catalog-candidate');
+  const candidate = item.catalog_candidate;
+  button.hidden = !candidate || candidate.name === editor.querySelector('.item-name input').value;
+  if (button.hidden) return;
+  button.dataset.name = candidate.name;
+  button.textContent = `Use ${candidate.name} · catalog suggestion`;
+  button.title = `${candidate.source.replaceAll('_', ' ')} · ${Math.round(candidate.score * 100)}% text match; check against receipt`;
+}
+
 function addItem(item = {}) {
   const editor = document.createElement('div'); editor.className = 'item-editor';
   const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
@@ -293,6 +303,9 @@ function addItem(item = {}) {
   editor.dataset.itemCode = item.item_code || '';
   editor.dataset.initialName = item.name || '';
   const nameInput = editor.querySelector('.item-name input');
+  const candidateButton = document.createElement('button'); candidateButton.type = 'button'; candidateButton.className = 'catalog-candidate';
+  candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
+  editor.append(candidateButton); setCatalogCandidate(editor, item);
   nameInput.addEventListener('input', () => {
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
     if (remember.hidden) rememberBox.checked = false;
@@ -424,6 +437,7 @@ function applySuggestions(receipt) {
     const name = suggestions.items[index].name;
     editor.querySelector('.item-name input').value = name;
     editor.dataset.initialName = name;
+    setCatalogCandidate(editor, suggestions.items[index]);
   });
   updateLocationSummary();
   updateFieldAttention();
