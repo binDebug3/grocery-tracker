@@ -10,6 +10,8 @@ Product-name lookup runs against a local SQLite index built from downloadable Op
 
 Review autosaves incomplete edits to the service database and temporarily to the current browser. **Save draft** also saves explicitly without confirming. The Add item buttons insert at the top or bottom, respectively. OCR lines with a recognizable item name and code but unreadable price appear as items requiring a price check. Receipts can be moved to **Trash** and restored there; this excludes them from active lists, OCR scheduling, and insights while preserving shared, content-addressed photos. The reviewer's saved names remain authoritative; a few clear printed abbreviations are expanded only for unconfirmed suggestions. Name edits offer **Remember this name** by default. Verify the mobile double-tap selection behavior on an iPhone after deployment.
 
+Parser version 5 keeps named items with unreadable prices in their receipt order, records the contributing OCR row indexes and text with each suggestion, and scales row grouping to the detected text height. These source fields support later review diagnostics; they do not change confirmed purchases or infer missing prices.
+
 ## Run locally
 
 Use Python 3.10 or newer. For a UI-only prototype, run `python app.py` and open `http://127.0.0.1:8765`. Upload and manual review work without Temporal; receipts remain `uploaded` until reviewed. This loopback server has **no authentication** and must not be exposed to a network.

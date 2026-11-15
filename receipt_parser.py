@@ -42,7 +42,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [value for value in texts if value]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-4",
+        "parser_version": "heuristic-5",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -104,7 +104,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     pending_name = ""
     pending_code = ""
     pending_confidence: float | None = None
-    for text, row_confidence in rows[first_purchase:]:
+    pending_row = -1
+    for row_index in range(first_purchase, len(rows)):
+        text, row_confidence = rows[row_index]
         if re.search(r"\b(?:SUBTOTAL|TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE):
             break
         amount = AMOUNT.search(text)
@@ -118,6 +120,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 pending_name = candidate
                 pending_code = code_match.group().rstrip("F") if code_match else ""
                 pending_confidence = row_confidence
+                pending_row = row_index
             continue
         if EXCLUDE.search(text) or DATE.search(text):
             continue
@@ -152,12 +155,21 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 "unit": unit,
                 "price_cents": _cents(amount.group(1)),
                 "ocr_confidence": row_confidence,
+                "source_rows": [pending_row, row_index]
+                if weight and pending_row >= 0
+                else [row_index],
+                "source_text": [rows[pending_row][0], text]
+                if weight and pending_row >= 0
+                else [text],
             }
         )
         pending_name = ""
         pending_confidence = None
-    missing = _unpriced_coded_items(texts, result["items"])
-    result["items"] = missing + result["items"]
+        pending_row = -1
+    missing = _unpriced_coded_items([row[0] for row in rows], result["items"])
+    result["items"] = sorted(
+        [*missing, *result["items"]], key=lambda item: item["source_rows"][0]
+    )
     return result
 
 
@@ -288,6 +300,8 @@ def _unpriced_coded_items(
                 "price_cents": None,
                 "ocr_confidence": None,
                 "needs_price": True,
+                "source_rows": [index, index + 1],
+                "source_text": [name, texts[index + 1]],
             }
         )
         known_codes.add(code)
@@ -308,6 +322,7 @@ def _group_rows(lines: list[dict[str, Any]]) -> list[tuple[str, float | None]]:
         Text rows and their lowest available OCR score in reading order.
     """
     positioned: list[tuple[float, float, str, float | None]] = []
+    heights: list[float] = []
     unpositioned: list[tuple[str, float | None]] = []
     for line in lines:
         value = str(line.get("text", "")).strip()
@@ -328,16 +343,25 @@ def _group_rows(lines: list[dict[str, Any]]) -> list[tuple[str, float | None]]:
         try:
             y = sum(float(point[1]) for point in box) / len(box)
             x = min(float(point[0]) for point in box)
+            height = max(float(point[1]) for point in box) - min(
+                float(point[1]) for point in box
+            )
         except (IndexError, TypeError, ValueError):
             unpositioned.append((value, score))
             continue
         positioned.append((y, x, value, score))
+        if height > 0:
+            heights.append(height)
     if not positioned:
         return unpositioned
     positioned.sort()
+    heights.sort()
+    row_tolerance = (
+        min(24.0, max(8.0, heights[len(heights) // 2] * 0.65)) if heights else 24.0
+    )
     groups: list[list[tuple[float, float, str, float | None]]] = []
     for entry in positioned:
-        if not groups or entry[0] - groups[-1][0][0] > 24:
+        if not groups or entry[0] - groups[-1][0][0] > row_tolerance:
             groups.append([entry])
         else:
             groups[-1].append(entry)
