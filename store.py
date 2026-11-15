@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import catalog
-import categorize
 from receipt_parser import parse_lines
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
@@ -410,26 +409,6 @@ def get_receipt(
             )
             if remembered:
                 item["category"] = remembered
-                item["category_source"] = "remembered"
-            elif rule:
-                item["category_source"] = "rule"
-            else:
-                catalog_name = next(
-                    (
-                        entry["name"]
-                        for entry in products
-                        if candidate
-                        and entry["code"] == candidate["matched_code"]
-                        and entry["source"] == candidate["source"]
-                    ),
-                    "",
-                )
-                suggested_category = categorize.suggest_category(
-                    item["raw_name"], catalog_name
-                )
-                if suggested_category:
-                    item["category"] = suggested_category
-                    item["category_source"] = "suggested"
         result["suggestions"] = suggestions
     return result
 
@@ -567,7 +546,6 @@ def list_categories(connection: sqlite3.Connection) -> list[str]:
         "Vegetables",
         "Meat",
         "Dairy",
-        "Eggs",
         "Grains",
         "Snacks & sweets",
         "Beverages",
