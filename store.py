@@ -91,6 +91,11 @@ def connect(data_dir: Path) -> sqlite3.Connection:
             status TEXT NOT NULL,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS review_drafts (
+            receipt_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        );
         CREATE TABLE IF NOT EXISTS ocr_results (
             id TEXT PRIMARY KEY,
             receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
@@ -111,6 +116,8 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     }
     if "tax_cents" not in columns:
         connection.execute("ALTER TABLE receipts ADD COLUMN tax_cents INTEGER")
+    if "deleted_at" not in columns:
+        connection.execute("ALTER TABLE receipts ADD COLUMN deleted_at TEXT")
     item_columns = {
         str(row["name"])
         for row in connection.execute("PRAGMA table_info(items)").fetchall()
@@ -264,9 +271,11 @@ def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
         Receipt summaries.
     """
     rows = connection.execute(
-        "SELECT id, status, uploaded_at, merchant, purchased_at, city, state, "
-        "total_cents "
-        "FROM receipts ORDER BY uploaded_at DESC, id DESC"
+        "SELECT r.id, r.status, r.uploaded_at, r.merchant, r.purchased_at, "
+        "r.city, r.state, r.total_cents, r.receipt_image, r.deleted_at, "
+        "d.updated_at AS draft_updated_at FROM receipts r "
+        "LEFT JOIN review_drafts d ON d.receipt_id = r.id "
+        "ORDER BY r.uploaded_at DESC, r.id DESC"
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -285,7 +294,8 @@ def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:
         Receipt identifiers awaiting a workflow.
     """
     rows = connection.execute(
-        "SELECT id FROM receipts WHERE status = 'uploaded' ORDER BY uploaded_at"
+        "SELECT id FROM receipts WHERE status = 'uploaded' AND deleted_at IS NULL "
+        "ORDER BY uploaded_at"
     ).fetchall()
     return [str(row["id"]) for row in rows]
 
@@ -305,7 +315,7 @@ def list_insight_purchases(connection: sqlite3.Connection) -> list[dict[str, Any
     """
     purchases = connection.execute(
         "SELECT id, merchant, purchased_at, city, state, total_cents "
-        "FROM receipts WHERE status = 'confirmed' "
+        "FROM receipts WHERE status = 'confirmed' AND deleted_at IS NULL "
         "ORDER BY purchased_at DESC, id DESC"
     ).fetchall()
     result = []
@@ -346,6 +356,18 @@ def get_receipt(
     if row is None:
         return None
     result = dict(row)
+    draft_row = connection.execute(
+        "SELECT payload_json, updated_at FROM review_drafts WHERE receipt_id = ?",
+        (receipt_id,),
+    ).fetchone()
+    result["draft"] = (
+        {
+            "payload": json.loads(draft_row["payload_json"]),
+            "updated_at": draft_row["updated_at"],
+        }
+        if draft_row is not None and result["deleted_at"] is None
+        else None
+    )
     result["items"] = [
         dict(item)
         for item in connection.execute(
@@ -399,8 +421,13 @@ def get_receipt(
                 item["name"] = product["name"]
                 item["name_source"] = product["source"]
                 item["name_match_score"] = product["score"]
-            elif candidate and not remembered_name and not rule:
-                item["catalog_candidate"] = candidate
+            elif not remembered_name and not rule:
+                expanded = catalog.readable_printed_name(item["raw_name"])
+                if expanded:
+                    item["name"] = expanded
+                    item["name_source"] = "printed_text"
+                elif candidate:
+                    item["catalog_candidate"] = candidate
             remembered = category_for_item(
                 connection,
                 suggestions["merchant"],
@@ -411,6 +438,76 @@ def get_receipt(
                 item["category"] = remembered
         result["suggestions"] = suggestions
     return result
+
+
+def save_review_draft(
+    connection: sqlite3.Connection, receipt_id: str, payload: dict[str, Any]
+) -> bool:
+    """Persist incomplete review fields without confirming a purchase.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Receipt under review.
+    payload : dict[str, Any]
+        Editable form values, including incomplete item prices.
+
+    Returns
+    -------
+    bool
+        Whether an active unconfirmed receipt was found.
+    """
+    row = connection.execute(
+        "SELECT status FROM receipts WHERE id = ? AND deleted_at IS NULL",
+        (receipt_id,),
+    ).fetchone()
+    if row is None or row["status"] == "confirmed":
+        return False
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) > 300:
+        raise ValueError("Draft items must be a list of at most 300 entries")
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if len(encoded.encode("utf-8")) > 200_000:
+        raise ValueError("Review draft is too large")
+    with connection:
+        connection.execute(
+            "INSERT INTO review_drafts (receipt_id, payload_json) VALUES (?, ?) "
+            "ON CONFLICT(receipt_id) DO UPDATE SET payload_json=excluded.payload_json, "
+            "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            (receipt_id, encoded),
+        )
+    return True
+
+
+def set_receipt_trashed(
+    connection: sqlite3.Connection, receipt_id: str, trashed: bool
+) -> bool:
+    """Move a receipt into or out of recoverable trash.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Target receipt.
+    trashed : bool
+        Whether to hide the receipt from active views.
+
+    Returns
+    -------
+    bool
+        Whether the target receipt existed.
+    """
+    with connection:
+        result = connection.execute(
+            "UPDATE receipts SET deleted_at = "
+            "CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END "
+            "WHERE id = ?",
+            (trashed, receipt_id),
+        )
+    return result.rowcount > 0
 
 
 def name_for_item(
@@ -584,7 +681,8 @@ def save_review(
     bool
         Whether the receipt existed.
     """
-    if get_receipt(connection, receipt_id) is None:
+    receipt = get_receipt(connection, receipt_id)
+    if receipt is None or receipt["deleted_at"] is not None:
         return False
     items = payload.get("items", [])
     if not isinstance(items, list) or len(items) > 300:
@@ -640,6 +738,9 @@ def save_review(
         receipt_id,
     )
     with connection:
+        connection.execute(
+            "DELETE FROM review_drafts WHERE receipt_id = ?", (receipt_id,)
+        )
         connection.execute(
             "UPDATE receipts SET merchant=?, purchased_at=?, street=?, city=?, "
             "state=?, zip_code=?, tax_cents=?, total_cents=?, "

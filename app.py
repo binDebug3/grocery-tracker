@@ -264,6 +264,19 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     rule_id = store.create_rule(connection, payload)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
                 return
+            if path.startswith("/api/receipts/") and path.endswith("/restore"):
+                receipt_id = path.removeprefix("/api/receipts/").removesuffix(
+                    "/restore"
+                )
+                with store.connect(DATA_DIR) as connection:
+                    restored = store.set_receipt_trashed(connection, receipt_id, False)
+                self.send_json(
+                    HTTPStatus.OK if restored else HTTPStatus.NOT_FOUND,
+                    {"status": "restored"}
+                    if restored
+                    else {"error": "Receipt not found"},
+                )
+                return
             if path.startswith("/api/receipts/") and path.endswith("/catalog"):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix(
                     "/catalog"
@@ -310,6 +323,17 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.read_json()
+            if path.endswith("/draft"):
+                receipt_id = path.removeprefix("/api/receipts/").removesuffix("/draft")
+                with store.connect(DATA_DIR) as connection:
+                    saved = store.save_review_draft(connection, receipt_id, payload)
+                self.send_json(
+                    HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
+                    {"status": "saved"}
+                    if saved
+                    else {"error": "Receipt is unavailable for draft review"},
+                )
+                return
             receipt_id = path.rsplit("/", 1)[-1]
             with store.connect(DATA_DIR) as connection:
                 saved = store.save_review(connection, receipt_id, payload)
@@ -319,6 +343,26 @@ class GroceryHandler(BaseHTTPRequestHandler):
             )
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+
+    def do_DELETE(self) -> None:
+        """Move one receipt to recoverable trash.
+
+        Returns
+        -------
+        None
+            Response is written to the client.
+        """
+        path = urlparse(self.path).path
+        if not path.startswith("/api/receipts/") or path.count("/") != 3:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        receipt_id = path.rsplit("/", 1)[-1]
+        with store.connect(DATA_DIR) as connection:
+            trashed = store.set_receipt_trashed(connection, receipt_id, True)
+        self.send_json(
+            HTTPStatus.OK if trashed else HTTPStatus.NOT_FOUND,
+            {"status": "trashed"} if trashed else {"error": "Receipt not found"},
+        )
 
 
 def main() -> None:

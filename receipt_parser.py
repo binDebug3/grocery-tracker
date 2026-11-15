@@ -156,6 +156,8 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         )
         pending_name = ""
         pending_confidence = None
+    missing = _unpriced_coded_items(texts, result["items"])
+    result["items"] = missing + result["items"]
     return result
 
 
@@ -235,6 +237,61 @@ def _positioned_summary(lines: list[dict[str, Any]]) -> dict[str, int]:
                 result["tax_cents"] = sum(values[1:-1])
             break
     return result
+
+
+def _unpriced_coded_items(
+    texts: list[str], parsed_items: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Surface named coded items whose price could not be read safely.
+
+    Parameters
+    ----------
+    texts : list[str]
+        OCR lines in reading order.
+    parsed_items : list[dict[str, Any]]
+        Items already paired with prices.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Additional review items with blank prices.
+    """
+    known_codes = {item["item_code"] for item in parsed_items if item["item_code"]}
+    known_names = {item["raw_name"].casefold() for item in parsed_items}
+    missing: list[dict[str, Any]] = []
+    for index, text in enumerate(texts[:-1]):
+        if re.search(r"\b(?:SUBTOTAL|TOTAL)\b", text, re.IGNORECASE):
+            break
+        name = text.strip()
+        following = re.sub(r"\s+F$", "F", texts[index + 1].strip())
+        code_match = ITEM_CODE.fullmatch(following)
+        if (
+            code_match is None
+            or AMOUNT.search(name)
+            or EXCLUDE.search(name)
+            or name.casefold() in known_names
+            or name.casefold() in {"great value", "walmart"}
+            or len(re.sub(r"[^A-Za-z]", "", name)) < 4
+        ):
+            continue
+        code = code_match.group().rstrip("F")
+        if code in known_codes:
+            continue
+        missing.append(
+            {
+                "raw_name": name[:200],
+                "item_code": code,
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": "1",
+                "unit": "each",
+                "price_cents": None,
+                "ocr_confidence": None,
+                "needs_price": True,
+            }
+        )
+        known_codes.add(code)
+    return missing
 
 
 def _group_rows(lines: list[dict[str, Any]]) -> list[tuple[str, float | None]]:

@@ -24,6 +24,8 @@ async function loadCategories() {
 let currentReceipt = null;
 let reviewPollTimer = null;
 let reviewFormDirty = false;
+let draftSaveTimer = null;
+let draftSaveVersion = 0;
 let receipts = [];
 let purchases = [];
 let ruleSuggestions = {merchant: [], match_text: [], name: []};
@@ -32,6 +34,7 @@ const selectedPhotos = {receipt: null, groceries: null};
 const selectedPhotoUrls = {receipt: null, groceries: null};
 
 function showView(name) {
+  if (name !== 'review' && !views.review.hidden && reviewFormDirty) saveDraft(true);
   if (name !== 'review') clearTimeout(reviewPollTimer);
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules'};
@@ -68,8 +71,11 @@ function receiptRow(receipt) {
   const row = document.createElement('button'); row.className = 'receipt-row'; row.type = 'button'; row.addEventListener('click', () => openReceipt(receipt.id));
   row.append(label('▤', 'receipt-icon'));
   const middle = document.createElement('div'); const name = document.createElement('strong'); name.textContent = receipt.merchant || 'New receipt'; middle.append(name);
-  const date = document.createElement('small'); date.textContent = [receipt.purchased_at || `Uploaded ${receipt.uploaded_at.slice(0, 10)}`, receipt.city].filter(Boolean).join(' · '); middle.append(date); row.append(middle);
-  const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount); right.append(label(receipt.status.replaceAll('_', ' '), 'status')); row.append(right);
+  const date = document.createElement('small'); date.textContent = [receipt.purchased_at || `Uploaded ${receipt.uploaded_at.slice(0, 10)}`, receipt.city].filter(Boolean).join(' · '); middle.append(date);
+  if (!receipt.deleted_at && receipts.some(other => other.id !== receipt.id && !other.deleted_at && other.receipt_image === receipt.receipt_image)) middle.append(label('Duplicate photo', 'duplicate-badge'));
+  if (receipt.draft_updated_at && !receipt.deleted_at) middle.append(label('Draft saved', 'duplicate-badge'));
+  row.append(middle);
+  const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount); right.append(label(receipt.deleted_at ? 'In Trash' : receipt.status.replaceAll('_', ' '), 'status')); row.append(right);
   return row;
 }
 
@@ -79,11 +85,12 @@ function renderReceipts() {
   const filter = document.querySelector('#receipt-status-filter').value;
   const shown = receipts.filter(receipt => {
     const matchesText = [receipt.merchant, receipt.city, receipt.state, receipt.purchased_at, receipt.uploaded_at].some(value => String(value || '').toLowerCase().includes(query));
-    const matchesStatus = filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed');
+    const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && (filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed'));
     return matchesText && matchesStatus;
   });
-  document.querySelector('#receipt-count').textContent = `${shown.length} of ${receipts.length} receipts`;
-  if (!shown.length) { list.append(emptyState(receipts.length ? 'No matching receipts.' : 'Your grocery history starts here.', receipts.length ? 'Try another search or status.' : 'Add a receipt to begin your private archive.')); return; }
+  const activeCount = receipts.filter(receipt => !receipt.deleted_at).length;
+  document.querySelector('#receipt-count').textContent = `${shown.length} of ${filter === 'trash' ? receipts.length - activeCount : activeCount} receipts`;
+  if (!shown.length) { list.append(emptyState(activeCount ? 'No matching receipts.' : 'Your grocery history starts here.', activeCount ? 'Try another search or status.' : 'Add a receipt to begin your private archive.')); return; }
   shown.forEach(receipt => list.append(receiptRow(receipt)));
 }
 
@@ -149,15 +156,16 @@ async function loadHome() {
   try {
     [receipts, purchases] = await Promise.all([request('/api/receipts'), request('/api/insights')]);
     const thisMonth = purchases.filter(purchase => (purchase.purchased_at || '').startsWith(currentMonth()));
-    const needingReview = receipts.filter(receipt => receipt.status !== 'confirmed').length;
+    const activeReceipts = receipts.filter(receipt => !receipt.deleted_at);
+    const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
       metric('Spent this month', money(thisMonth.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${thisMonth.length} confirmed ${thisMonth.length === 1 ? 'trip' : 'trips'}`),
-      metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(receipts.find(receipt => receipt.status !== 'confirmed').id) : null),
-      metric('Saved receipts', String(receipts.length), 'View archive →', () => showView('receipts')),
+      metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(activeReceipts.find(receipt => receipt.status !== 'confirmed').id) : null),
+      metric('Saved receipts', String(activeReceipts.length), 'View archive →', () => showView('receipts')),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
-    if (!receipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
-    else receipts.slice(0, 3).forEach(receipt => recent.append(receiptRow(receipt)));
+    if (!activeReceipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
+    else activeReceipts.slice(0, 3).forEach(receipt => recent.append(receiptRow(receipt)));
     renderBars(document.querySelector('#home-categories'), totalsBy(itemRows(thisMonth), item => item.category, item => item.price_cents), 'Confirm item details to see category spending.');
   } catch (error) { document.querySelector('#home-metrics').textContent = error.message; }
 }
@@ -268,8 +276,9 @@ function setCatalogCandidate(editor, item) {
   button.title = `${candidate.source.replaceAll('_', ' ')} · ${Math.round(candidate.score * 100)}% text match; check against receipt`;
 }
 
-function addItem(item = {}) {
+function addItem(item = {}, placement = 'bottom') {
   const editor = document.createElement('div'); editor.className = 'item-editor';
+  if (item.name && item.price_cents == null) editor.classList.add('needs-price');
   const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
   if (item.ocr_confidence != null) {
     const level = item.ocr_confidence >= 0.9 ? 'clear' : 'check';
@@ -278,6 +287,7 @@ function addItem(item = {}) {
   }
   main.append(itemField('Item', item.name || '', 'item-name'));
   const price = itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'); price.insertBefore(label('$', 'money-prefix'), price.querySelector('input')); main.append(price);
+  price.querySelector('input').addEventListener('input', () => editor.classList.toggle('needs-price', !!editor.querySelector('.item-name input').value.trim() && !price.querySelector('input').value));
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); main.append(remove); editor.append(main);
   const meta = document.createElement('div'); meta.className = 'item-meta';
   meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
@@ -296,6 +306,7 @@ function addItem(item = {}) {
   newCategory.addEventListener('blur', finishCategory);
   newCategory.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishCategory(); } });
   meta.append(category); editor.append(meta);
+  const priceHint = label('Price needed—check the receipt', 'price-hint'); editor.append(priceHint);
   const remember = document.createElement('label'); remember.className = 'item-remember'; remember.hidden = true;
   const rememberBox = document.createElement('input'); rememberBox.type = 'checkbox'; remember.append(rememberBox, label('Remember this name for next time'));
   editor.append(remember);
@@ -307,13 +318,19 @@ function addItem(item = {}) {
   candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
   editor.append(candidateButton); setCatalogCandidate(editor, item);
   nameInput.addEventListener('input', () => {
+    editor.classList.toggle('needs-price', !!nameInput.value.trim() && !price.querySelector('input').value);
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
-    if (remember.hidden) rememberBox.checked = false;
+    if (remember.hidden) { rememberBox.checked = false; delete remember.dataset.choice; }
+    else if (remember.dataset.choice !== 'manual') rememberBox.checked = true;
   });
+  rememberBox.addEventListener('change', () => { remember.dataset.choice = 'manual'; });
   function markEdited() { if (editor.dataset.confidence && editor.dataset.confidence !== 'edited') { editor.dataset.confidence = 'edited'; const cue = editor.querySelector('.confidence-cue'); cue.dataset.level = 'edited'; cue.title = 'Edited after OCR'; cue.setAttribute('aria-label', cue.title); updateConfidenceSummary(); } }
   editor.addEventListener('input', markEdited);
   editor.addEventListener('change', markEdited);
-  document.querySelector('#item-list').append(editor); updateItems();
+  if (placement === 'top') document.querySelector('#item-list').prepend(editor);
+  else document.querySelector('#item-list').append(editor);
+  updateItems();
+  return editor;
 }
 
 function updateItems() {
@@ -340,6 +357,72 @@ function reviewPayload() {
   return payload;
 }
 
+function draftPayload() {
+  const form = document.querySelector('#review-form');
+  const fields = {};
+  for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code', 'total', 'tax']) fields[name] = form.elements[name].value;
+  const items = [...document.querySelectorAll('.item-editor')].map(editor => ({
+    raw_name: editor.dataset.rawName || '', item_code: editor.dataset.itemCode || '', initial_name: editor.dataset.initialName || '',
+    name: editor.querySelector('.item-name input').value, remember_name: editor.querySelector('.item-remember input').checked,
+    remember_choice: editor.querySelector('.item-remember').dataset.choice || '',
+    category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value,
+    unit: editor.querySelector('.item-unit input').value, price_text: editor.querySelector('.item-price input').value,
+  }));
+  return {fields, items};
+}
+
+function draftKey(id) { return `grocery-review-draft-${id}`; }
+
+function queueDraftSave() {
+  if (!currentReceipt || currentReceipt.status === 'confirmed' || currentReceipt.deleted_at) return;
+  draftSaveVersion += 1;
+  const snapshot = {payload: draftPayload(), updated_at: new Date().toISOString()};
+  try { localStorage.setItem(draftKey(currentReceipt.id), JSON.stringify(snapshot)); } catch (_) { /* Server save remains available. */ }
+  document.querySelector('#draft-status').textContent = 'Saving draft…';
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => saveDraft(), 800);
+}
+
+async function saveDraft(keepalive = false) {
+  clearTimeout(draftSaveTimer);
+  if (!currentReceipt || currentReceipt.status === 'confirmed' || currentReceipt.deleted_at || !reviewFormDirty) return;
+  const id = currentReceipt.id; const version = draftSaveVersion; const payload = draftPayload();
+  try {
+    await request(`/api/receipts/${id}/draft`, {method: 'PUT', body: JSON.stringify(payload), keepalive});
+    if (currentReceipt?.id === id && currentReceipt.status !== 'confirmed' && version === draftSaveVersion) {
+      try { localStorage.removeItem(draftKey(id)); } catch (_) { /* Server copy is saved. */ }
+      document.querySelector('#draft-status').textContent = 'Draft saved';
+    }
+  } catch (_) { if (currentReceipt?.id === id) document.querySelector('#draft-status').textContent = 'Saved on this device; tap Save draft to retry'; }
+}
+
+function restoreDraft(receipt) {
+  if (receipt.status === 'confirmed' || receipt.deleted_at) return false;
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(draftKey(receipt.id))); } catch (_) { /* Use server draft. */ }
+  const server = receipt.draft;
+  const selected = local && (!server || Date.parse(local.updated_at) > Date.parse(server.updated_at)) ? local : server;
+  if (!selected?.payload?.fields || !Array.isArray(selected.payload.items)) return false;
+  const form = document.querySelector('#review-form');
+  for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code', 'total', 'tax']) form.elements[name].value = selected.payload.fields[name] || '';
+  document.querySelector('#item-list').replaceChildren();
+  const draftItems = selected.payload.items.length ? selected.payload.items : (receipt.suggestions?.items || []);
+  draftItems.forEach(item => {
+    const editor = addItem({...item, price_cents: null});
+    editor.querySelector('.item-price input').value = item.price_text || '';
+    editor.classList.toggle('needs-price', !!item.name && !item.price_text);
+    editor.dataset.initialName = item.initial_name || item.name || '';
+    const remember = editor.querySelector('.item-remember');
+    remember.hidden = item.name === editor.dataset.initialName;
+    remember.querySelector('input').checked = !!item.remember_name;
+    if (item.remember_choice) remember.dataset.choice = item.remember_choice;
+  });
+  reviewFormDirty = true;
+  updateItems();
+  document.querySelector('#draft-status').textContent = 'Draft restored';
+  return true;
+}
+
 function savedReviewPayload(receipt) {
   const payload = {items: receipt.items.map(item => ({raw_name: item.raw_name, item_code: item.item_code || '', name: item.name, remember_name: false, category: item.category, quantity: item.quantity, unit: item.unit, price_cents: item.price_cents})), total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
   for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) payload[name] = receipt[name] || '';
@@ -349,6 +432,7 @@ function savedReviewPayload(receipt) {
 function updateConfirmButton() {
   const button = document.querySelector('#review-form [type=submit]');
   if (!currentReceipt) { button.disabled = true; button.textContent = 'Add details'; return; }
+  if (currentReceipt.deleted_at) { button.disabled = true; button.textContent = 'In Trash'; return; }
   const payload = reviewPayload();
   if (!payload) { button.disabled = true; button.textContent = 'Complete details'; return; }
   if (currentReceipt.status === 'confirmed' && JSON.stringify(payload) === JSON.stringify(savedReviewPayload(currentReceipt))) {
@@ -447,7 +531,7 @@ function applySuggestions(receipt) {
 }
 
 async function startCatalogLookup(receipt) {
-  if (receipt.status !== 'needs_review' || !receipt.suggestions || (receipt.catalog_status && receipt.catalog_status !== 'failed') || catalogRequests.has(receipt.id)) return;
+  if (receipt.deleted_at || receipt.status !== 'needs_review' || !receipt.suggestions || (receipt.catalog_status && receipt.catalog_status !== 'failed') || catalogRequests.has(receipt.id)) return;
   if (!receipt.suggestions.items.some(item => item.item_code)) return;
   catalogRequests.add(receipt.id);
   document.querySelector('#save-message').textContent = 'Looking up product names…';
@@ -477,6 +561,7 @@ async function pollReceipt(id) {
 
 async function openReceipt(id) {
   try {
+    if (currentReceipt && currentReceipt.id !== id && reviewFormDirty) await saveDraft();
     clearTimeout(reviewPollTimer);
     await loadCategories();
     currentReceipt = await request(`/api/receipts/${id}`);
@@ -493,11 +578,16 @@ async function openReceipt(id) {
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
     reviewFormDirty = false;
     applySuggestions(receipt);
+    const restored = restoreDraft(receipt);
     updateLocationSummary();
     updateFieldAttention();
     document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
     updateConfirmButton();
-    document.querySelector('#save-message').textContent = receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
+    document.querySelector('#save-draft').hidden = receipt.status === 'confirmed' || !!receipt.deleted_at;
+    document.querySelector('#trash-receipt').hidden = !!receipt.deleted_at;
+    document.querySelector('#restore-receipt').hidden = !receipt.deleted_at;
+    if (!restored) document.querySelector('#draft-status').textContent = '';
+    document.querySelector('#save-message').textContent = receipt.deleted_at ? 'This receipt is in Trash. Restore it to edit.' : receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
     startCatalogLookup(receipt);
     if (['uploaded', 'processing'].includes(receipt.status) || (receipt.status === 'needs_review' && (receipt.catalog_status === 'processing' || catalogRequests.has(id)))) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
@@ -543,10 +633,33 @@ document.querySelector('#receipt-search').addEventListener('input', renderReceip
 document.querySelector('#receipt-status-filter').addEventListener('change', renderReceipts);
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
-document.querySelector('#add-item').addEventListener('click', () => { reviewFormDirty = true; addItem(); });
-document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); updateConfirmButton(); });
-document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); updateConfirmButton(); });
-document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) reviewFormDirty = true; });
+function addReviewItem(placement) {
+  reviewFormDirty = true;
+  const editor = addItem({}, placement);
+  queueDraftSave();
+  editor.scrollIntoView({block: 'center', behavior: 'smooth'});
+  editor.querySelector('.item-name input').focus({preventScroll: true});
+}
+document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
+document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
+document.querySelector('#save-draft').addEventListener('click', () => { reviewFormDirty = true; queueDraftSave(); saveDraft(); });
+document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); updateConfirmButton(); queueDraftSave(); });
+document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); updateConfirmButton(); queueDraftSave(); });
+document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) { reviewFormDirty = true; queueDraftSave(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(true); });
+window.addEventListener('pagehide', () => saveDraft(true));
+document.querySelector('#trash-receipt').addEventListener('click', async () => {
+  if (!currentReceipt || !confirm('Move this receipt to Trash? You can restore it later.')) return;
+  const id = currentReceipt.id;
+  try { await request(`/api/receipts/${id}`, {method: 'DELETE'}); clearTimeout(draftSaveTimer); reviewFormDirty = false; showView('receipts'); }
+  catch (error) { document.querySelector('#save-message').textContent = error.message; }
+});
+document.querySelector('#restore-receipt').addEventListener('click', async () => {
+  if (!currentReceipt) return;
+  const id = currentReceipt.id;
+  try { await request(`/api/receipts/${id}/restore`, {method: 'POST', body: '{}'}); await openReceipt(id); }
+  catch (error) { document.querySelector('#save-message').textContent = error.message; }
+});
 const dialog = document.querySelector('#upload-dialog');
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
 document.querySelector('#home-add-receipt').addEventListener('click', () => dialog.showModal());
@@ -632,7 +745,7 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   if (!payload) { message.textContent = 'Complete item names and prices before saving.'; return; }
   if (event.currentTarget.querySelector('[type=submit]').disabled) return;
   const wasConfirmed = currentReceipt.status === 'confirmed';
-  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); message.textContent = wasConfirmed ? 'Changes saved.' : 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); document.querySelectorAll('.item-editor').forEach(editor => { editor.querySelector('.item-remember input').checked = false; editor.querySelector('.item-remember').hidden = true; editor.dataset.initialName = editor.querySelector('.item-name input').value.trim(); }); updateConfirmButton(); }
+  try { await request(`/api/receipts/${currentReceipt.id}`, {method: 'PUT', body: JSON.stringify(payload)}); clearTimeout(draftSaveTimer); try { localStorage.removeItem(draftKey(currentReceipt.id)); } catch (_) { /* Server draft was cleared. */ } reviewFormDirty = false; message.textContent = wasConfirmed ? 'Changes saved.' : 'Purchase confirmed.'; currentReceipt = await request(`/api/receipts/${currentReceipt.id}`); document.querySelector('#draft-status').textContent = ''; document.querySelector('#save-draft').hidden = true; document.querySelectorAll('.item-editor').forEach(editor => { editor.querySelector('.item-remember input').checked = false; editor.querySelector('.item-remember').hidden = true; editor.dataset.initialName = editor.querySelector('.item-name input').value.trim(); }); updateConfirmButton(); }
   catch (error) { message.textContent = error.message; }
 });
 document.querySelector('#rule-form').addEventListener('submit', async event => {

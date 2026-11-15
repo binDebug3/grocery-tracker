@@ -84,6 +84,9 @@ def short_name(product: dict[str, str]) -> str:
     """
     candidate = product.get("short_name", "").strip() or product["name"]
     candidate = re.sub(r"^great\s+value\s+", "", candidate, flags=re.IGNORECASE)
+    brand = product.get("brand", "").split(",", 1)[0].strip()
+    if brand and candidate.casefold().startswith(f"{brand.casefold()} "):
+        candidate = candidate[len(brand) :].strip()
     if "," in candidate:
         head, tail = candidate.split(",", 1)
         candidate = f"{tail} {head}"
@@ -97,6 +100,29 @@ def short_name(product: dict[str, str]) -> str:
     ]
     result = " ".join(useful[:3]) or " ".join(words[:3])
     return result.title() if result.isupper() else result
+
+
+def readable_printed_name(raw_name: str) -> str | None:
+    """Expand a few unambiguous receipt abbreviations for review.
+
+    Parameters
+    ----------
+    raw_name : str
+        Printed item description.
+
+    Returns
+    -------
+    str | None
+        Short readable name, or None if interpretation is uncertain.
+    """
+    normalized = re.sub(r"(?<=[A-Z])0(?=[A-Z])", "O", raw_name.upper())
+    if re.fullmatch(r"BNLS\s+CK\s+BRST", normalized):
+        return "Chicken breasts"
+    if re.match(r"^GV\s+BRANFLAKE\b", normalized):
+        return "Bran flakes"
+    if re.fullmatch(r"GV\s*CORNSTARCH", normalized):
+        return "Cornstarch"
+    return None
 
 
 def _is_abbreviation(token: str, word: str) -> bool:
