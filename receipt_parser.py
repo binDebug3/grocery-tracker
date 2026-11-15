@@ -166,9 +166,15 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         pending_name = ""
         pending_confidence = None
         pending_row = -1
-    missing = _unpriced_coded_items([row[0] for row in rows], result["items"])
+    missing = _unpriced_coded_items(texts, result["items"])
+    for item in [*missing, *result["items"]]:
+        name = str(item["raw_name"]).casefold()
+        item["ocr_order"] = next(
+            (index for index, text in enumerate(texts) if name in text.casefold()),
+            len(texts),
+        )
     result["items"] = sorted(
-        [*missing, *result["items"]], key=lambda item: item["source_rows"][0]
+        [*missing, *result["items"]], key=lambda item: item["ocr_order"]
     )
     return result
 
