@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import json
 import os
+import socket
 import sqlite3
 import uuid
+from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+import accounts
 import store
 
 ROOT = Path(__file__).resolve().parent
@@ -102,6 +107,175 @@ def queue_catalog(receipt_id: str, retry: bool = False) -> None:
 class GroceryHandler(BaseHTTPRequestHandler):
     """Handle local static pages and receipt API requests."""
 
+    def account(self) -> accounts.Account | None:
+        """Identify a request from the configured proxy or local development."""
+        proxy = os.environ.get("GROCERY_AUTH_PROXY")
+        if not proxy:
+            return accounts.Account("local", "local@example.invalid", True)
+        try:
+            addresses = {info[4][0] for info in socket.getaddrinfo(proxy, None)}
+        except socket.gaierror:
+            return None
+        if self.client_address[0] not in addresses:
+            return None
+        headers = self.headers.get_all("Authorization", [])
+        if len(headers) != 1 or not headers[0].startswith("Bearer "):
+            return None
+        # The trusted proxy verifies and replaces the OIDC ID token.
+        try:
+            encoded = headers[0][7:].split(".")[1]
+            claims = json.loads(
+                base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            )
+        except (IndexError, ValueError, binascii.Error):
+            return None
+        if not isinstance(claims, dict):
+            return None
+        subject, email = claims.get("sub"), claims.get("email")
+        if not isinstance(subject, str) or not subject:
+            return None
+        if not isinstance(email, str) or not email.strip():
+            return None
+        return accounts.Account(
+            subject,
+            email.strip().casefold(),
+            subject == os.environ.get("GROCERY_ADMIN_SUBJECT"),
+        )
+
+    def tracker_access(self, connection: sqlite3.Connection, path: str) -> str | None:
+        """Authorize the selected tracker and any requested receipt or photo."""
+        account = self.account()
+        if account is None:
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required"})
+            return None
+        tracker_id = parse_qs(urlparse(self.path).query).get("tracker", [""])[0]
+        if not tracker_id and not os.environ.get("GROCERY_AUTH_PROXY"):
+            tracker_id = store.DEFAULT_TRACKER
+        allowed = accounts.membership(connection, account, tracker_id) is not None
+        if allowed and path.startswith("/api/receipts/"):
+            receipt_id = path.split("/")[3]
+            allowed = (
+                connection.execute(
+                    "SELECT 1 FROM receipts WHERE id = ? AND tracker_id = ?",
+                    (receipt_id, tracker_id),
+                ).fetchone()
+                is not None
+            )
+        if allowed and path.startswith("/images/"):
+            relative = path.lstrip("/")
+            allowed = (
+                connection.execute(
+                    "SELECT 1 FROM receipts WHERE tracker_id = ? "
+                    "AND (receipt_image = ? OR groceries_image = ?)",
+                    (tracker_id, relative, relative),
+                ).fetchone()
+                is not None
+            )
+        if not allowed:
+            self.send_json(
+                HTTPStatus.NOT_FOUND, {"error": "Tracker or resource unavailable"}
+            )
+            return None
+        return tracker_id
+
+    def manage_trackers(
+        self, connection: sqlite3.Connection, path: str, payload: dict[str, Any]
+    ) -> None:
+        """Serve tracker selection, administration, and invitations."""
+        account = self.account()
+        if account is None:
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required"})
+            return
+        if path == "/api/trackers" and self.command == "GET":
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "trackers": accounts.list_trackers(connection, account),
+                    "user_id": account.user_id,
+                },
+            )
+            return
+        if path == "/api/trackers/accept" and self.command == "POST":
+            tracker_id = accounts.accept_invite(
+                connection, account, str(payload.get("token", ""))
+            )
+            if tracker_id:
+                connection.commit()
+                self.send_json(HTTPStatus.OK, {"id": tracker_id})
+            else:
+                self.send_json(
+                    HTTPStatus.NOT_FOUND, {"error": "Invitation unavailable"}
+                )
+            return
+        if path == "/api/trackers" and self.command == "POST":
+            name = str(payload.get("name", "")).strip()
+            if not 1 <= len(name) <= 100:
+                raise ValueError("Enter a tracker name of up to 100 characters")
+            tracker_id = accounts.create_tracker(connection, account, name)
+            connection.commit()
+            self.send_json(HTTPStatus.CREATED, {"id": tracker_id})
+            return
+        segments = path.removeprefix("/api/trackers/").split("/")
+        tracker_id = segments[0]
+        if self.command != "GET":
+            connection.execute("BEGIN IMMEDIATE")
+        tracker = accounts.membership(connection, account, tracker_id)
+        if tracker is None or tracker["role"] not in {"owner", "admin"}:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Tracker unavailable"})
+            return
+        action = segments[1] if len(segments) == 2 else ""
+        if action == "access" and self.command == "GET":
+            members = connection.execute(
+                "SELECT user_id, COALESCE(email, user_id) AS label, role "
+                "FROM tracker_members WHERE tracker_id = ? ORDER BY role DESC, label",
+                (tracker_id,),
+            )
+            invites = connection.execute(
+                "SELECT token_hash AS id, email FROM tracker_invites "
+                "WHERE tracker_id = ? AND expires_at > unixepoch()",
+                (tracker_id,),
+            )
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "members": [dict(row) for row in members],
+                    "invites": [dict(row) for row in invites],
+                },
+            )
+            return
+        if self.command != "POST":
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown tracker action"})
+            return
+        result: dict[str, Any] = {"id": tracker_id}
+        if action == "rename":
+            name = str(payload.get("name", "")).strip()
+            if not 1 <= len(name) <= 100:
+                raise ValueError("Enter a tracker name of up to 100 characters")
+            connection.execute(
+                "UPDATE trackers SET name = ? WHERE id = ?", (name, tracker_id)
+            )
+        elif action == "invite":
+            email = str(payload.get("email", "")).strip().casefold()
+            if "@" not in email or len(email) > 254:
+                raise ValueError("Enter the recipient's Authentik email")
+            result["token"] = accounts.issue_invite(connection, tracker_id, email)
+        elif action == "revoke-invite":
+            connection.execute(
+                "DELETE FROM tracker_invites WHERE tracker_id = ? AND token_hash = ?",
+                (tracker_id, str(payload.get("id", ""))),
+            )
+        elif action == "remove-member":
+            connection.execute(
+                "DELETE FROM tracker_members WHERE tracker_id = ? "
+                "AND user_id = ? AND role = 'member'",
+                (tracker_id, str(payload.get("id", ""))),
+            )
+        else:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown tracker action"})
+            return
+        connection.commit()
+        self.send_json(HTTPStatus.OK, result)
+
     def send_json(self, status: HTTPStatus, value: Any) -> None:
         """Send a JSON response.
 
@@ -128,6 +302,8 @@ class GroceryHandler(BaseHTTPRequestHandler):
         dict[str, Any]
             Parsed request object.
         """
+        if self.headers.get_content_type() != "application/json":
+            raise ValueError("Expected application/json")
         length = int(self.headers.get("Content-Length", "0"))
         if length < 1 or length > MAX_REQUEST_BYTES:
             raise ValueError("Request is empty or too large")
@@ -145,44 +321,40 @@ class GroceryHandler(BaseHTTPRequestHandler):
             Response is written to the client.
         """
         path = urlparse(self.path).path
-        if path == "/api/receipts":
-            with store.connect(DATA_DIR) as connection:
-                self.send_json(HTTPStatus.OK, store.list_receipts(connection))
+        if path == "/api/trackers" or path.startswith("/api/trackers/"):
+            with closing(store.connect(DATA_DIR)) as connection:
+                self.manage_trackers(connection, path, {})
             return
-        if path == "/api/insights":
-            with store.connect(DATA_DIR) as connection:
-                self.send_json(
-                    HTTPStatus.OK,
-                    store.list_insight_purchases(connection),
-                )
-            return
-        if path == "/api/rules":
-            with store.connect(DATA_DIR) as connection:
-                self.send_json(HTTPStatus.OK, store.list_rules(connection))
-            return
-        if path == "/api/categories":
-            with store.connect(DATA_DIR) as connection:
-                self.send_json(HTTPStatus.OK, store.list_categories(connection))
-            return
-        if path == "/api/rule-suggestions":
-            with store.connect(DATA_DIR) as connection:
-                self.send_json(HTTPStatus.OK, store.list_rule_suggestions(connection))
-            return
-        if path.startswith("/api/receipts/"):
-            receipt_id = path.rsplit("/", 1)[-1]
-            with store.connect(DATA_DIR) as connection:
-                receipt = store.get_receipt(connection, receipt_id)
-            self.send_json(
-                HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
-                receipt if receipt else {"error": "Receipt not found"},
-            )
-            return
-        if path.startswith("/images/"):
-            filename = path.removeprefix("/images/")
-            if "/" in filename or filename.startswith("."):
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            self.send_file(DATA_DIR / "images" / filename)
+        if path.startswith(("/api/", "/images/")):
+            with closing(store.connect(DATA_DIR)) as connection:
+                tracker_id = self.tracker_access(connection, path)
+                if tracker_id is None:
+                    return
+                collections = {
+                    "/api/receipts": store.list_receipts,
+                    "/api/insights": store.list_insight_purchases,
+                    "/api/rules": store.list_rules,
+                    "/api/categories": store.list_categories,
+                    "/api/rule-suggestions": store.list_rule_suggestions,
+                }
+                if path in collections:
+                    self.send_json(
+                        HTTPStatus.OK, collections[path](connection, tracker_id)
+                    )
+                    return
+                if path.startswith("/api/receipts/"):
+                    receipt = store.get_receipt(connection, path.split("/")[3])
+                    self.send_json(
+                        HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
+                        receipt if receipt else {"error": "Receipt not found"},
+                    )
+                    return
+                if path.startswith("/images/"):
+                    filename = path.removeprefix("/images/")
+                    if "/" not in filename and not filename.startswith("."):
+                        self.send_file(DATA_DIR / "images" / filename)
+                        return
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"})
             return
         name = "index.html" if path == "/" else path.removeprefix("/")
         if "/" in name or name.startswith("."):
@@ -215,6 +387,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -229,6 +402,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
         try:
             payload = self.read_json()
             path = urlparse(self.path).path
+            with closing(store.connect(DATA_DIR)) as connection:
+                if path == "/api/trackers" or path.startswith("/api/trackers/"):
+                    self.manage_trackers(connection, path, payload)
+                    return
+                tracker_id = self.tracker_access(connection, path)
+                if tracker_id is None:
+                    return
             if path == "/api/receipts":
                 encoded = payload.get("receipt_image")
                 if not isinstance(encoded, str):
@@ -240,9 +420,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     if not isinstance(optional, str):
                         raise ValueError("Grocery photo must be an image")
                     grocery_image = store.save_image(DATA_DIR, optional)
-                with store.connect(DATA_DIR) as connection:
+                with closing(store.connect(DATA_DIR)) as connection, connection:
                     receipt_id = store.create_receipt(
-                        connection, receipt_image, grocery_image
+                        connection, receipt_image, grocery_image, tracker_id
                     )
                 try:
                     queue_receipt(receipt_id)
@@ -260,15 +440,15 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.CREATED, {"id": receipt_id})
                 return
             if path == "/api/rules":
-                with store.connect(DATA_DIR) as connection:
-                    rule_id = store.create_rule(connection, payload)
+                with closing(store.connect(DATA_DIR)) as connection, connection:
+                    rule_id = store.create_rule(connection, payload, tracker_id)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
                 return
             if path.startswith("/api/receipts/") and path.endswith("/restore"):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix(
                     "/restore"
                 )
-                with store.connect(DATA_DIR) as connection:
+                with closing(store.connect(DATA_DIR)) as connection, connection:
                     restored = store.set_receipt_trashed(connection, receipt_id, False)
                 self.send_json(
                     HTTPStatus.OK if restored else HTTPStatus.NOT_FOUND,
@@ -281,7 +461,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix(
                     "/catalog"
                 )
-                with store.connect(DATA_DIR) as connection:
+                with closing(store.connect(DATA_DIR)) as connection, connection:
                     receipt = store.get_receipt(connection, receipt_id)
                 if receipt is None:
                     self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
@@ -307,7 +487,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": "Database operation failed"
+                    if isinstance(error, sqlite3.Error)
+                    else str(error)
+                },
+            )
 
     def do_PUT(self) -> None:
         """Save a human-reviewed receipt.
@@ -323,9 +510,12 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.read_json()
+            with closing(store.connect(DATA_DIR)) as connection:
+                if self.tracker_access(connection, path) is None:
+                    return
             if path.endswith("/draft"):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix("/draft")
-                with store.connect(DATA_DIR) as connection:
+                with closing(store.connect(DATA_DIR)) as connection, connection:
                     saved = store.save_review_draft(connection, receipt_id, payload)
                 self.send_json(
                     HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
@@ -335,14 +525,21 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 )
                 return
             receipt_id = path.rsplit("/", 1)[-1]
-            with store.connect(DATA_DIR) as connection:
+            with closing(store.connect(DATA_DIR)) as connection, connection:
                 saved = store.save_review(connection, receipt_id, payload)
             self.send_json(
                 HTTPStatus.OK if saved else HTTPStatus.NOT_FOUND,
                 {"status": "confirmed"} if saved else {"error": "Receipt not found"},
             )
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
-            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": "Database operation failed"
+                    if isinstance(error, sqlite3.Error)
+                    else str(error)
+                },
+            )
 
     def do_DELETE(self) -> None:
         """Move one receipt to recoverable trash.
@@ -357,7 +554,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         receipt_id = path.rsplit("/", 1)[-1]
-        with store.connect(DATA_DIR) as connection:
+        with closing(store.connect(DATA_DIR)) as connection, connection:
+            if self.tracker_access(connection, path) is None:
+                return
             trashed = store.set_receipt_trashed(connection, receipt_id, True)
         self.send_json(
             HTTPStatus.OK if trashed else HTTPStatus.NOT_FOUND,
@@ -377,7 +576,13 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    with store.connect(DATA_DIR):
+    proxy = os.environ.get("GROCERY_AUTH_PROXY")
+    admin = os.environ.get("GROCERY_ADMIN_SUBJECT")
+    if (proxy and not admin) or (not proxy and args.host != "127.0.0.1"):
+        parser.error(
+            "Network service requires GROCERY_AUTH_PROXY and GROCERY_ADMIN_SUBJECT"
+        )
+    with closing(store.connect(DATA_DIR, initial_owner=admin)):
         pass
     server = ThreadingHTTPServer((args.host, args.port), GroceryHandler)
     print(f"Grocery prototype listening on {args.host}:{args.port}")

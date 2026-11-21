@@ -15,3 +15,33 @@ Run these from the repository root on VM 101. Before startup, confirm the Authen
 7. Stop the containers: `sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml down`.
 
 The start command replaces the current grocery container and adds three internal containers. `down` preserves both named volumes; do not use `down -v`. To roll back this OCR deployment, restore the previous Compose and app revision, start the web app and proxy, and verify login and manual review. The added OCR table is ignored by the previous app revision; preserve both volumes and their backup archives for recovery. Do not delete Temporal's volume merely because the previous revision does not use it.
+
+
+## First shared-tracker cutover
+
+1. Verify the intended owner's OIDC `sub` for the Grocery Tracker provider
+   through the trusted Authentik admin interface. Set it as
+   `GROCERY_ADMIN_SUBJECT` in the protected local `.env`. Keep the issuer and
+   subject mapping stable. The configured subject gets global admin access and
+   owns the first tracker on initial startup.
+2. Rehearse against an isolated restored backup. The first app startup imports
+   all existing history into **Groceries** in SQLite. Receipt IDs, child rows,
+   original files, and workflow references stay in place. Compare receipt
+   counts, spending totals, drafts, trash, and photo references before and
+   after. Restart the isolated app and verify the tracker is imported once.
+3. After deployment approval, verify the host checkout and pull the approved
+   revision via Git. Stop incoming traffic and pause the app and OCR worker.
+   Archive the grocery volume and dump both Temporal databases as a protected
+   recovery set. Keep the previous revision and its matching backup available.
+   Start the new revision and keep general traffic and the worker paused
+   until the migrated data passes inspection.
+4. Verify with the owner and a second Authentik account. Check a direct photo
+   URL before sharing and after removing the member. Test a new tracker,
+   invitation acceptance, and admin access. Verify the service health check,
+   then resume regular access and confirm an upload reaches OCR review.
+   Confirm the intended users are assigned to the Authentik application.
+5. If cutover fails before opening to writes, stop the app and worker and
+   restore the previous revision with its pre-migration recovery set. If the
+   new version has accepted writes, first take a second recovery snapshot and
+   reconcile those writes before restoring the old version. The old application
+   treats the database as shared, so it must run against the pre-migration copy.

@@ -1,3 +1,5 @@
+let activeTracker = null;
+let activeAccount = '';
 const views = {
   home: document.querySelector('#home-view'),
   receipts: document.querySelector('#receipts-view'),
@@ -34,6 +36,7 @@ const selectedPhotos = {receipt: null, groceries: null};
 const selectedPhotoUrls = {receipt: null, groceries: null};
 
 function showView(name) {
+  if (!activeTracker) return;
   if (name !== 'review' && !views.review.hidden && reviewFormDirty) saveDraft(true);
   if (name !== 'review') clearTimeout(reviewPollTimer);
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
@@ -50,6 +53,9 @@ function showView(name) {
 }
 
 async function request(path, options = {}) {
+  if (!path.startsWith('/api/trackers') && activeTracker) {
+    path += `?tracker=${encodeURIComponent(activeTracker.id)}`;
+  }
   const response = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...options});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
@@ -371,7 +377,7 @@ function draftPayload() {
   return {fields, items};
 }
 
-function draftKey(id) { return `grocery-review-draft-${id}`; }
+function draftKey(id) { return `grocery-review-draft-${activeAccount}-${activeTracker.id}-${id}`; }
 
 function queueDraftSave() {
   if (!currentReceipt || currentReceipt.status === 'confirmed' || currentReceipt.deleted_at) return;
@@ -570,9 +576,9 @@ async function openReceipt(id) {
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
     form.elements.total.value = receipt.total_cents == null ? '' : (receipt.total_cents / 100).toFixed(2);
     form.elements.tax.value = receipt.tax_cents == null ? '' : (receipt.tax_cents / 100).toFixed(2);
-    const receiptUrl = `/${receipt.receipt_image}`; document.querySelector('#receipt-image').src = receiptUrl;
+    const receiptUrl = `/${receipt.receipt_image}?tracker=${encodeURIComponent(activeTracker.id)}`; document.querySelector('#receipt-image').src = receiptUrl;
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
-    if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}`;
+    if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}?tracker=${encodeURIComponent(activeTracker.id)}`;
     renderOcr(receipt);
     updateProcessingBanner(receipt);
     document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
@@ -757,4 +763,125 @@ for (const field of ['merchant', 'match_text', 'name']) {
   const input = document.querySelector(`#rule-form [name="${field}"]`);
   input.addEventListener('input', () => showRuleSuggestions(input));
 }
-showView('home');
+
+const trackerSelect = document.querySelector('#tracker-select');
+const trackerMessage = document.querySelector('#tracker-message');
+const trackerManage = document.querySelector('#tracker-manage');
+const trackerSettings = document.querySelector('#tracker-settings');
+const trackerLink = document.querySelector('#tracker-link');
+
+function trackerAction(action, payload) {
+  return request(`/api/trackers/${activeTracker.id}/${action}`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+}
+
+function visitTracker(id) {
+  if (reviewFormDirty) saveDraft(true);
+  const url = new URL(location.href);
+  url.searchParams.set('tracker', id);
+  url.hash = '';
+  location.assign(url);
+}
+
+async function loadTrackerAccess() {
+  const access = await request(`/api/trackers/${activeTracker.id}/access`);
+  for (const [key, action, labelKey, buttonText] of [
+    ['members', 'remove-member', 'label', 'Remove'],
+    ['invites', 'revoke-invite', 'email', 'Revoke'],
+  ]) {
+    const list = document.querySelector(`#tracker-${key}`);
+    list.replaceChildren();
+    for (const entry of access[key]) {
+      const item = document.createElement('li');
+      item.textContent = entry[labelKey] + (entry.role ? ` (${entry.role}) ` : ' ');
+      if (entry.role !== 'owner') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = buttonText;
+        button.className = 'secondary-button';
+        button.addEventListener('click', async () => {
+          try {
+            await trackerAction(action, {id: entry.id || entry.user_id});
+            trackerLink.hidden = true;
+            await loadTrackerAccess();
+          } catch (error) { trackerMessage.textContent = error.message; }
+        });
+        item.append(button);
+      }
+      list.append(item);
+    }
+  }
+}
+
+trackerSelect.addEventListener('change', () => visitTracker(trackerSelect.value));
+document.querySelector('#tracker-create').addEventListener('click', async () => {
+  const name = prompt('Name your new tracker');
+  if (!name?.trim()) return;
+  try {
+    const tracker = await request('/api/trackers', {
+      method: 'POST', body: JSON.stringify({name}),
+    });
+    visitTracker(tracker.id);
+  } catch (error) { trackerMessage.textContent = error.message; }
+});
+trackerManage.addEventListener('click', async () => {
+  trackerSettings.hidden = !trackerSettings.hidden;
+  if (trackerSettings.hidden) return;
+  document.querySelector('#tracker-rename [name=name]').value = activeTracker.name;
+  try { await loadTrackerAccess(); }
+  catch (error) { trackerMessage.textContent = error.message; }
+});
+document.querySelector('#tracker-rename').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    await trackerAction('rename', Object.fromEntries(new FormData(event.currentTarget)));
+    visitTracker(activeTracker.id);
+  } catch (error) { trackerMessage.textContent = error.message; }
+});
+document.querySelector('#tracker-invite').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    const {token} = await trackerAction('invite', Object.fromEntries(new FormData(form)));
+    const link = trackerLink.querySelector('input');
+    link.value = `${location.origin}/#invite=${token}`;
+    trackerLink.hidden = false;
+    link.select();
+    form.reset();
+    await loadTrackerAccess();
+  } catch (error) { trackerMessage.textContent = error.message; }
+});
+
+async function startTrackers() {
+  const {trackers, user_id} = await request('/api/trackers');
+  activeAccount = user_id;
+  const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
+  if (invite && confirm('Accept this tracker invitation?')) {
+    try {
+      const tracker = await request('/api/trackers/accept', {
+        method: 'POST', body: JSON.stringify({token: invite}),
+      });
+      visitTracker(tracker.id);
+      return;
+    } catch (error) { trackerMessage.textContent = error.message; }
+  }
+  for (const tracker of trackers) {
+    trackerSelect.add(new Option(tracker.name, tracker.id));
+  }
+  const requested = new URLSearchParams(location.search).get('tracker');
+  activeTracker = trackers.find(tracker => tracker.id === requested) || trackers[0];
+  document.querySelector('#open-upload').hidden = true;
+  if (!activeTracker) {
+    if (!trackerMessage.textContent) {
+      trackerMessage.textContent = 'Create a tracker or open an invitation to get started.';
+    }
+    return;
+  }
+  trackerSelect.disabled = false;
+  trackerSelect.value = activeTracker.id;
+  trackerManage.hidden = !['admin', 'owner'].includes(activeTracker.role);
+  showView('home');
+}
+
+startTrackers().catch(error => { trackerMessage.textContent = error.message; });

@@ -14,6 +14,8 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       GROCERY_DATA_DIR: /data
+      GROCERY_AUTH_PROXY: oauth2-proxy
+      GROCERY_ADMIN_SUBJECT: ${GROCERY_ADMIN_SUBJECT:?Set the Authentik subject of the grocery admin}
       GROCERY_TEMPORAL_ADDRESS: temporal:7233
     networks: [backend]
     volumes:
@@ -39,6 +41,8 @@ services:
       GROCERY_DATA_DIR: /data
       GROCERY_TEMPORAL_ADDRESS: temporal:7233
     depends_on:
+      grocery:
+        condition: service_healthy
       temporal:
         condition: service_healthy
     networks: [backend]
@@ -90,6 +94,8 @@ services:
       - "${GROCERY_BIND_IP:?Set the VM 101 LAN address}:${GROCERY_PORT:-8877}:4180"
     environment:
       OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "true"
+      OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS: "true"
       OAUTH2_PROXY_OIDC_ISSUER_URL: ${GROCERY_OIDC_ISSUER:?Set the Authentik issuer}
       OAUTH2_PROXY_CLIENT_ID: ${GROCERY_CLIENT_ID:?Set the client ID}
       OAUTH2_PROXY_CLIENT_SECRET: ${GROCERY_CLIENT_SECRET:?Set the client secret}

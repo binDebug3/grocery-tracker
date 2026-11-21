@@ -23,10 +23,29 @@
     <main>
       <header class="topbar">
         <div><h1 id="page-title">Home</h1></div>
-        <button class="upload-button" id="open-upload">＋ Add receipt</button>
+        <button class="upload-button" id="open-upload" hidden>＋ Add receipt</button>
       </header>
+      <section class="toolbar" aria-label="Trackers">
+        <label>Tracker<select id="tracker-select" disabled></select></label>
+        <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
+        <button type="button" class="secondary-button" id="tracker-manage" hidden>Manage tracker</button>
+      </section>
+      <p id="tracker-message" role="status"></p>
+      <section id="tracker-settings" class="surface" hidden>
+        <form id="tracker-rename">
+          <label>Tracker name <input name="name" maxlength="100" required></label>
+          <button class="secondary-button">Rename</button>
+        </form>
+        <form id="tracker-invite">
+          <label>Recipient email <input name="email" type="email" required></label>
+          <button class="secondary-button">Create invite link</button>
+        </form>
+        <label id="tracker-link" hidden>Invite link <input readonly></label>
+        <h2>Members</h2><ul id="tracker-members"></ul>
+        <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
+      </section>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
-      <section id="home-view" class="view">
+      <section id="home-view" class="view" hidden>
         <button class="hero-action home-capture" id="home-add-receipt">＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>

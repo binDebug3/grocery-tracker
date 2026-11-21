@@ -14,16 +14,20 @@ from typing import Any
 import catalog
 from receipt_parser import parse_lines
 
+DEFAULT_TRACKER = "legacy"
+SCHEMA_VERSION = 1
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
-def connect(data_dir: Path) -> sqlite3.Connection:
+def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:
     """Open the local prototype database.
 
     Parameters
     ----------
     data_dir : Path
         Directory containing persistent service data.
+    initial_owner : str or None
+        Authentik subject to assign the imported tracker on its first startup.
 
     Returns
     -------
@@ -34,11 +38,51 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(data_dir / "grocery.sqlite")
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    if (
+        not initial_owner
+        and connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    ):
+        return connection
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        initialize_schema(connection, initial_owner)
+    return connection
+
+
+def initialize_schema(
+    connection: sqlite3.Connection, initial_owner: str | None
+) -> None:
+    """Upgrade the schema and assign the imported tracker in one transaction.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Database connection holding a write transaction.
+    initial_owner : str or None
+        Authentik subject chosen for the initial tracker.
+    """
     existing_categories = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_categories'"
     ).fetchone()
-    connection.executescript(
-        """
+    schema = """
+        CREATE TABLE IF NOT EXISTS trackers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO trackers (id, name) VALUES ('legacy', 'Groceries');
+        CREATE TABLE IF NOT EXISTS tracker_members (
+            tracker_id TEXT NOT NULL REFERENCES trackers(id),
+            user_id TEXT NOT NULL,
+            email TEXT,
+            role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+            PRIMARY KEY (tracker_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS tracker_invites (
+            token_hash TEXT PRIMARY KEY,
+            tracker_id TEXT NOT NULL REFERENCES trackers(id),
+            email TEXT NOT NULL,
+            expires_at INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS receipts (
             id TEXT PRIMARY KEY,
             status TEXT NOT NULL,
@@ -108,8 +152,11 @@ def connect(data_dir: Path) -> sqlite3.Connection:
         );
         CREATE INDEX IF NOT EXISTS ocr_results_receipt_time
         ON ocr_results(receipt_id, extracted_at);
-        """
-    )
+    """
+    # executescript would commit the transaction before running the schema.
+    for statement in schema.split(";"):
+        if statement.strip():
+            connection.execute(statement)
     columns = {
         str(row["name"])
         for row in connection.execute("PRAGMA table_info(receipts)").fetchall()
@@ -126,24 +173,57 @@ def connect(data_dir: Path) -> sqlite3.Connection:
         connection.execute(
             "ALTER TABLE items ADD COLUMN item_code TEXT NOT NULL DEFAULT ''"
         )
+    for table in ("receipts", "rules", "item_names", "item_categories"):
+        table_columns = connection.execute(f"PRAGMA table_info({table})")
+        if any(row["name"] == "tracker_id" for row in table_columns):
+            continue
+        if table in {"receipts", "rules"}:
+            connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN tracker_id "
+                "TEXT NOT NULL DEFAULT 'legacy'"
+            )
+        else:
+            value_column = "name" if table == "item_names" else "category"
+            connection.execute(f"ALTER TABLE {table} RENAME TO old_{table}")
+            connection.execute(
+                f"CREATE TABLE {table} (tracker_id TEXT NOT NULL REFERENCES "
+                "trackers(id), merchant TEXT NOT NULL, item_key TEXT NOT NULL, "
+                f"{value_column} TEXT NOT NULL, "
+                "PRIMARY KEY (tracker_id, merchant, item_key))"
+            )
+            connection.execute(
+                f"INSERT INTO {table} SELECT 'legacy', merchant, item_key, "
+                f"{value_column} FROM old_{table}"
+            )
+            connection.execute(f"DROP TABLE old_{table}")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS receipts_tracker ON receipts(tracker_id)"
+    )
     if existing_categories is None:
         for row in connection.execute(
-            "SELECT r.merchant, i.raw_name, i.category FROM items i "
+            "SELECT r.tracker_id, r.merchant, i.raw_name, i.category FROM items i "
             "JOIN receipts r ON r.id = i.receipt_id "
             "WHERE i.category != 'Uncategorized' "
             "ORDER BY r.uploaded_at, i.rowid"
         ):
             connection.execute(
-                "INSERT INTO item_categories VALUES (?, ?, ?) "
-                "ON CONFLICT(merchant, item_key) DO UPDATE SET category=excluded.category",
+                "INSERT INTO item_categories VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET category=excluded.category",
                 (
+                    row["tracker_id"],
                     str(row["merchant"]).strip().casefold(),
                     f"text:{str(row['raw_name']).strip().casefold()}",
                     row["category"],
                 ),
             )
-        connection.commit()
-    return connection
+    if initial_owner:
+        connection.execute(
+            "INSERT INTO tracker_members (tracker_id, user_id, role) "
+            "SELECT ?, ?, 'owner' WHERE NOT EXISTS "
+            "(SELECT 1 FROM tracker_members WHERE tracker_id = ? AND role = 'owner')",
+            (DEFAULT_TRACKER, initial_owner, DEFAULT_TRACKER),
+        )
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def save_ocr_result(
@@ -230,6 +310,7 @@ def create_receipt(
     connection: sqlite3.Connection,
     receipt_image: str,
     groceries_image: str | None,
+    tracker_id: str = DEFAULT_TRACKER,
 ) -> str:
     """Create an uploaded receipt awaiting extraction.
 
@@ -242,6 +323,9 @@ def create_receipt(
     groceries_image : str | None
         Optional relative grocery photo path.
 
+    tracker_id : str
+        Tracker whose data is being read or written.
+
     Returns
     -------
     str
@@ -249,21 +333,26 @@ def create_receipt(
     """
     receipt_id = str(uuid.uuid4())
     connection.execute(
-        "INSERT INTO receipts (id, status, receipt_image, groceries_image) "
-        "VALUES (?, 'uploaded', ?, ?)",
-        (receipt_id, receipt_image, groceries_image),
+        "INSERT INTO receipts (id, status, receipt_image, groceries_image, tracker_id) "
+        "VALUES (?, 'uploaded', ?, ?, ?)",
+        (receipt_id, receipt_image, groceries_image, tracker_id),
     )
     connection.commit()
     return receipt_id
 
 
-def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_receipts(
+    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+) -> list[dict[str, Any]]:
     """List receipts from newest to oldest.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -275,7 +364,8 @@ def list_receipts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
         "r.city, r.state, r.total_cents, r.receipt_image, r.deleted_at, "
         "d.updated_at AS draft_updated_at FROM receipts r "
         "LEFT JOIN review_drafts d ON d.receipt_id = r.id "
-        "ORDER BY r.uploaded_at DESC, r.id DESC"
+        "WHERE r.tracker_id = ? ORDER BY r.uploaded_at DESC, r.id DESC",
+        (tracker_id,),
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -300,13 +390,18 @@ def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:
     return [str(row["id"]) for row in rows]
 
 
-def list_insight_purchases(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_insight_purchases(
+    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+) -> list[dict[str, Any]]:
     """Read confirmed purchases and lines for local analytics views.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -316,7 +411,8 @@ def list_insight_purchases(connection: sqlite3.Connection) -> list[dict[str, Any
     purchases = connection.execute(
         "SELECT id, merchant, purchased_at, city, state, total_cents "
         "FROM receipts WHERE status = 'confirmed' AND deleted_at IS NULL "
-        "ORDER BY purchased_at DESC, id DESC"
+        "AND tracker_id = ? ORDER BY purchased_at DESC, id DESC",
+        (tracker_id,),
     ).fetchall()
     result = []
     for purchase in purchases:
@@ -395,9 +491,19 @@ def get_receipt(
         for item in suggestions["items"]:
             merchant = suggestions["merchant"]
             remembered_name = name_for_item(
-                connection, merchant, item["item_code"], item["raw_name"]
+                connection,
+                merchant,
+                item["item_code"],
+                item["raw_name"],
+                result["tracker_id"],
             )
-            rule = match_rule(connection, merchant, item["raw_name"], item["item_code"])
+            rule = match_rule(
+                connection,
+                merchant,
+                item["raw_name"],
+                item["item_code"],
+                result["tracker_id"],
+            )
             products = (
                 local_catalog_products(connection, item["item_code"])
                 if item["item_code"]
@@ -433,6 +539,7 @@ def get_receipt(
                 suggestions["merchant"],
                 item["item_code"],
                 item["raw_name"],
+                result["tracker_id"],
             )
             if remembered:
                 item["category"] = remembered
@@ -511,7 +618,11 @@ def set_receipt_trashed(
 
 
 def name_for_item(
-    connection: sqlite3.Connection, merchant: str, item_code: str, raw_name: str
+    connection: sqlite3.Connection,
+    merchant: str,
+    item_code: str,
+    raw_name: str,
+    tracker_id: str = DEFAULT_TRACKER,
 ) -> str | None:
     """Find a name explicitly remembered for a store and item.
 
@@ -526,6 +637,9 @@ def name_for_item(
     raw_name : str
         Printed description.
 
+    tracker_id : str
+        Tracker whose data is being read or written.
+
     Returns
     -------
     str | None
@@ -535,8 +649,9 @@ def name_for_item(
     keys.append(f"text:{raw_name.strip().casefold()}")
     for key in keys:
         row = connection.execute(
-            "SELECT name FROM item_names WHERE merchant = ? AND item_key = ?",
-            (merchant.strip().casefold(), key),
+            "SELECT name FROM item_names WHERE tracker_id = ? "
+            "AND merchant = ? AND item_key = ?",
+            (tracker_id, merchant.strip().casefold(), key),
         ).fetchone()
         if row:
             return str(row["name"])
@@ -590,7 +705,11 @@ def set_catalog_status(
 
 
 def category_for_item(
-    connection: sqlite3.Connection, merchant: str, item_code: str, raw_name: str
+    connection: sqlite3.Connection,
+    merchant: str,
+    item_code: str,
+    raw_name: str,
+    tracker_id: str = DEFAULT_TRACKER,
 ) -> str | None:
     """Find a category confirmed for this store and printed item.
 
@@ -605,6 +724,9 @@ def category_for_item(
     raw_name : str
         Printed item label.
 
+    tracker_id : str
+        Tracker whose data is being read or written.
+
     Returns
     -------
     str | None
@@ -617,21 +739,27 @@ def category_for_item(
         keys.append(f"text:{raw_name.strip().casefold()}")
     for key in keys:
         row = connection.execute(
-            "SELECT category FROM item_categories WHERE merchant = ? AND item_key = ?",
-            (merchant.strip().casefold(), key),
+            "SELECT category FROM item_categories WHERE tracker_id = ? "
+            "AND merchant = ? AND item_key = ?",
+            (tracker_id, merchant.strip().casefold(), key),
         ).fetchone()
         if row:
             return str(row["category"])
     return None
 
 
-def list_categories(connection: sqlite3.Connection) -> list[str]:
+def list_categories(
+    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+) -> list[str]:
     """List available built-in and user-created categories.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -655,8 +783,11 @@ def list_categories(connection: sqlite3.Connection) -> list[str]:
     saved = {
         str(row["category"])
         for row in connection.execute(
-            "SELECT category FROM item_categories UNION SELECT category FROM items "
-            "UNION SELECT category FROM rules"
+            "SELECT category FROM item_categories WHERE tracker_id = ? "
+            "UNION SELECT i.category FROM items i JOIN receipts r "
+            "ON r.id = i.receipt_id WHERE r.tracker_id = ? "
+            "UNION SELECT category FROM rules WHERE tracker_id = ?",
+            (tracker_id, tracker_id, tracker_id),
         )
     }
     return sorted(defaults | saved, key=str.casefold)
@@ -726,6 +857,9 @@ def save_review(
             item.get("remember_name") is True
             and name != str(item.get("raw_name", name)).strip()
         )
+    tracker_id = connection.execute(
+        "SELECT tracker_id FROM receipts WHERE id = ?", (receipt_id,)
+    ).fetchone()["tracker_id"]
     fields = (
         merchant,
         str(payload.get("purchased_at", ""))[:40],
@@ -763,9 +897,9 @@ def save_review(
                     else f"text:{raw_name.strip().casefold()}"
                 )
                 connection.execute(
-                    "INSERT INTO item_names VALUES (?, ?, ?) "
-                    "ON CONFLICT(merchant, item_key) DO UPDATE SET name=excluded.name",
-                    (merchant.strip().casefold(), name_key, item[2]),
+                    "INSERT INTO item_names VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET name=excluded.name",
+                    (tracker_id, merchant.strip().casefold(), name_key, item[2]),
                 )
             item_key = (
                 f"code:{item_code}"
@@ -774,25 +908,31 @@ def save_review(
             )
             if category == "Uncategorized":
                 connection.execute(
-                    "DELETE FROM item_categories WHERE merchant = ? AND item_key = ?",
-                    (merchant.strip().casefold(), item_key),
+                    "DELETE FROM item_categories WHERE tracker_id = ? "
+                    "AND merchant = ? AND item_key = ?",
+                    (tracker_id, merchant.strip().casefold(), item_key),
                 )
             else:
                 connection.execute(
-                    "INSERT INTO item_categories VALUES (?, ?, ?) "
-                    "ON CONFLICT(merchant, item_key) DO UPDATE SET category=excluded.category",
-                    (merchant.strip().casefold(), item_key, category),
+                    "INSERT INTO item_categories VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET category=excluded.category",
+                    (tracker_id, merchant.strip().casefold(), item_key, category),
                 )
     return True
 
 
-def list_rules(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_rules(
+    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+) -> list[dict[str, Any]]:
     """List reusable item rules.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -802,18 +942,24 @@ def list_rules(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     return [
         dict(row)
         for row in connection.execute(
-            "SELECT * FROM rules ORDER BY merchant, match_text"
+            "SELECT * FROM rules WHERE tracker_id = ? ORDER BY merchant, match_text",
+            (tracker_id,),
         )
     ]
 
 
-def list_rule_suggestions(connection: sqlite3.Connection) -> dict[str, list[str]]:
+def list_rule_suggestions(
+    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+) -> dict[str, list[str]]:
     """Collect prior store and item labels for rule form autocomplete.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -825,18 +971,27 @@ def list_rule_suggestions(connection: sqlite3.Connection) -> dict[str, list[str]
         "match_text": set(),
         "name": set(),
     }
-    for row in connection.execute("SELECT merchant FROM receipts WHERE merchant != ''"):
+    for row in connection.execute(
+        "SELECT merchant FROM receipts WHERE merchant != '' AND tracker_id = ?",
+        (tracker_id,),
+    ):
         labels["merchant"].add(str(row["merchant"]))
-    for row in connection.execute("SELECT raw_name, name FROM items"):
+    for row in connection.execute(
+        "SELECT i.raw_name, i.name FROM items i JOIN receipts r "
+        "ON r.id = i.receipt_id WHERE r.tracker_id = ?",
+        (tracker_id,),
+    ):
         labels["match_text"].add(str(row["raw_name"]))
         labels["name"].add(str(row["name"]))
-    for rule in list_rules(connection):
+    for rule in list_rules(connection, tracker_id):
         for field, values in labels.items():
             if rule[field]:
                 values.add(str(rule[field]))
     for row in connection.execute(
-        "SELECT lines_json FROM ocr_results WHERE status = 'completed' "
-        "ORDER BY extracted_at DESC LIMIT 100"
+        "SELECT o.lines_json FROM ocr_results o JOIN receipts r "
+        "ON r.id = o.receipt_id WHERE o.status = 'completed' AND r.tracker_id = ? "
+        "ORDER BY o.extracted_at DESC LIMIT 100",
+        (tracker_id,),
     ):
         parsed = parse_lines(json.loads(row["lines_json"]))
         if parsed["merchant"]:
@@ -849,7 +1004,11 @@ def list_rule_suggestions(connection: sqlite3.Connection) -> dict[str, list[str]
     }
 
 
-def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:
+def create_rule(
+    connection: sqlite3.Connection,
+    payload: dict[str, Any],
+    tracker_id: str = DEFAULT_TRACKER,
+) -> str:
     """Create an explicit user-approved match rule.
 
     Parameters
@@ -858,6 +1017,9 @@ def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:
         Open grocery database.
     payload : dict[str, Any]
         Merchant, match text, product name, and category.
+
+    tracker_id : str
+        Tracker whose data is being read or written.
 
     Returns
     -------
@@ -872,9 +1034,9 @@ def create_rule(connection: sqlite3.Connection, payload: dict[str, Any]) -> str:
         raise ValueError("Match text, name, and category are required")
     rule_id = str(uuid.uuid4())
     connection.execute(
-        "INSERT INTO rules (id, merchant, match_text, name, category) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (rule_id, *fields),
+        "INSERT INTO rules (id, merchant, match_text, name, category, tracker_id) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (rule_id, *fields, tracker_id),
     )
     connection.commit()
     return rule_id
@@ -885,6 +1047,7 @@ def match_rule(
     merchant: str,
     raw_name: str,
     item_code: str = "",
+    tracker_id: str = DEFAULT_TRACKER,
 ) -> dict[str, Any] | None:
     """Find the best enabled rule for a printed line.
 
@@ -899,13 +1062,16 @@ def match_rule(
     item_code : str
         Separately extracted printed code.
 
+    tracker_id : str
+        Tracker whose data is being read or written.
+
     Returns
     -------
     dict[str, Any] | None
         Matching rule, if any.
     """
     normalized = raw_name.casefold()
-    candidates = list_rules(connection)
+    candidates = list_rules(connection, tracker_id)
     matches = [
         rule
         for rule in candidates

@@ -12,6 +12,20 @@ Review autosaves incomplete edits to the service database and temporarily to the
 
 Parser version 5 keeps named items with unreadable prices in their receipt order, records the contributing OCR row indexes and text with each suggestion, and scales row grouping to the detected text height. These source fields support later review diagnostics; they do not change confirmed purchases or infer missing prices.
 
+## Shared trackers
+
+Signed-in users can create, name, and switch between trackers. Each tracker has
+its own receipts, photos, spending, rules, and learned corrections. Members can
+upload and review receipts. Owners and the global admin can invite people,
+revoke pending invitations, remove members, and rename trackers. The global
+admin sees all trackers in the switcher.
+
+Share the one-time invitation link with the intended recipient. It expires
+after seven days and must be accepted using the matching Authentik email. If
+the sign-in round trip drops the invitation, sign in and reopen the original
+link. Every recipient needs access to the private site and the Authentik
+application. See [commands](COMMANDS.md) for the first tracker migration.
+
 ## Run locally
 
 Use Python 3.10 or newer. For a UI-only prototype, run `python app.py` and open `http://127.0.0.1:8765`. Upload and manual review work without Temporal; receipts remain `uploaded` until reviewed. This loopback server has **no authentication** and must not be exposed to a network.
