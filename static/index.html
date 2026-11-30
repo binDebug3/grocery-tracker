@@ -25,28 +25,28 @@
         <div><h1 id="page-title">Home</h1></div>
         <button class="upload-button" id="open-upload" hidden>＋ Add receipt</button>
       </header>
-      <section class="toolbar" aria-label="Trackers">
-        <label>Tracker<select id="tracker-select" disabled></select></label>
-        <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
-        <button type="button" class="secondary-button" id="tracker-manage" hidden>Manage tracker</button>
-      </section>
-      <p id="tracker-message" role="status"></p>
-      <section id="tracker-settings" class="surface" hidden>
-        <form id="tracker-rename">
-          <label>Tracker name <input name="name" maxlength="100" required></label>
-          <button class="secondary-button">Rename</button>
-        </form>
-        <form id="tracker-invite">
-          <label>Recipient email <input name="email" type="email" required></label>
-          <button class="secondary-button">Create invite link</button>
-        </form>
-        <label id="tracker-link" hidden>Invite link <input readonly></label>
-        <h2>Members</h2><ul id="tracker-members"></ul>
-        <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
-      </section>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
-      <section id="home-view" class="view" hidden>
-        <button class="hero-action home-capture" id="home-add-receipt">＋ Capture a receipt</button>
+      <section id="home-view" class="view">
+        <section class="toolbar" aria-label="Trackers">
+          <label>Tracker<select id="tracker-select" disabled></select></label>
+          <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
+          <button type="button" class="secondary-button" id="tracker-manage" hidden>Manage tracker</button>
+        </section>
+        <p id="tracker-message" role="status"></p>
+        <section id="tracker-settings" class="surface" hidden>
+          <form id="tracker-rename">
+            <label>Tracker name <input name="name" maxlength="100" required></label>
+            <button class="secondary-button">Rename</button>
+          </form>
+          <form id="tracker-invite">
+            <label>Recipient email <input name="email" type="email" required></label>
+            <button class="secondary-button">Create invite link</button>
+          </form>
+          <label id="tracker-link" hidden>Invite link <input readonly></label>
+          <h2>Members</h2><ul id="tracker-members"></ul>
+          <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
+        </section>
+        <button class="hero-action home-capture" id="home-add-receipt" disabled>＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
       </section>
@@ -93,7 +93,38 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
-  <dialog id="upload-dialog"><form id="upload-form"><div class="dialog-head"><h2>Add a receipt</h2><button type="button" class="close-button" id="close-upload" aria-label="Close">×</button></div><div class="photo-picker"><strong>Receipt photo</strong><div id="receipt-preview" class="selected-photo-grid"></div><div class="photo-actions"><button type="button" data-file-target="receipt">＋ Add photo</button></div><input id="receipt-file" type="file" accept="image/*" hidden></div><div class="photo-picker"><strong>Groceries photo <small>optional</small></strong><div id="groceries-preview" class="selected-photo-grid"></div><div class="photo-actions"><button type="button" data-file-target="groceries">＋ Add photo</button></div><input id="groceries-file" type="file" accept="image/*" hidden></div><span id="upload-message" role="status"></span><button type="submit" class="primary-button">Save receipt</button></form></dialog>
+  <dialog id="upload-dialog" aria-labelledby="upload-title">
+    <form id="upload-form">
+      <div class="dialog-head">
+        <h2 id="upload-title">Add a receipt</h2>
+        <button type="button" class="close-button" id="close-upload" aria-label="Close">×</button>
+      </div>
+      <div class="photo-picker">
+        <strong>Receipt photo</strong>
+        <div id="receipt-preview" class="selected-photo-grid"></div>
+        <div class="photo-actions" role="group" aria-label="Receipt photo">
+          <button type="button" data-file-input="receipt-camera">Take photo</button>
+          <button type="button" data-file-input="receipt-library">Choose from library</button>
+        </div>
+        <input id="receipt-camera" type="file" accept="image/*" capture="environment" data-photo-target="receipt" hidden>
+        <input id="receipt-library" type="file" accept="image/*" data-photo-target="receipt" hidden>
+      </div>
+      <details id="groceries-picker">
+        <summary>Add grocery photo (optional)</summary>
+        <div class="photo-picker">
+          <div id="groceries-preview" class="selected-photo-grid"></div>
+          <div class="photo-actions" role="group" aria-label="Optional grocery photo">
+            <button type="button" data-file-input="groceries-camera">Take photo</button>
+            <button type="button" data-file-input="groceries-library">Choose from library</button>
+          </div>
+          <input id="groceries-camera" type="file" accept="image/*" capture="environment" data-photo-target="groceries" hidden>
+          <input id="groceries-library" type="file" accept="image/*" data-photo-target="groceries" hidden>
+        </div>
+      </details>
+      <span id="upload-message" role="status"></span>
+      <button type="submit" class="primary-button">Save receipt</button>
+    </form>
+  </dialog>
   <dialog id="image-dialog" aria-label="Photo viewer"><button type="button" id="close-image" aria-label="Close photo">×</button><div id="image-viewer"><img id="expanded-image" alt="Enlarged purchase photo"></div></dialog>
   <script src="/app.js" defer></script>
 </body>

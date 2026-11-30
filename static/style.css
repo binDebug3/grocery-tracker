@@ -127,3 +127,16 @@
 #tracker-settings form { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 #tracker-settings form label { flex: 1 1 12rem; }
 #tracker-settings li { margin-bottom: 8px; overflow-wrap: anywhere; }
+
+#groceries-picker summary {
+  color: #2d6641;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 8px 0;
+}
+#groceries-picker summary:focus-visible {
+  outline: 3px solid #b2d88f;
+  outline-offset: 2px;
+}
+#groceries-picker .photo-picker { border: 0; padding: 4px 0 0; }

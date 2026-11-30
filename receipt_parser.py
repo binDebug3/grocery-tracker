@@ -10,7 +10,8 @@ AMOUNT = re.compile(r"(?:^|\s)\$?(\d{1,5}[.,]\d{2})\s*[A-Z]?$", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
 ADDRESS = re.compile(
     r"^(?:\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b"
-    r"|\d{1,6}\s+[NSEW]\s+\d{1,6}\s+[NSEW]$)",
+    r"|\d{1,6}\s+(?:[NSEW]|NORTH|SOUTH|EAST|WEST)\s+\d{1,6}"
+    r"\s+(?:[NSEW]|NORTH|SOUTH|EAST|WEST)$)",
     re.IGNORECASE,
 )
 CITY_STATE = re.compile(
@@ -23,6 +24,19 @@ EXCLUDE = re.compile(
     re.IGNORECASE,
 )
 ITEM_CODE = re.compile(r"(?<!\d)\d{11,14}F?\b")
+SPLIT_PRICE = re.compile(r"(\d{0,5}[.,]\d{2})\s+TF?", re.IGNORECASE)
+SPLIT_CODE = re.compile(r"(\d{4}|\d{10,14})(?:\s+(.+))?")
+SPLIT_WEIGHT = re.compile(
+    r"(\d+[.,]\d+)\s*[l1]b\s*(?:@|0)\s*"
+    r"\d{0,5}[.,]\d{2}\s*/[l1]b",
+    re.IGNORECASE,
+)
+SPLIT_SUMMARY = re.compile(
+    r"^SUBTOTAL(?: +\d+)?[ \n]+(\d{0,5}[.,]\d{2})\n"
+    r"TAX[ \n]+(\d{0,5}[.,]\d{2})\n"
+    r"TOTAL[ \n]+(\d{0,5}[.,]\d{2})$",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -39,10 +53,11 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         Editable header and item suggestions with parser provenance.
     """
     texts = [str(line.get("text", "")).strip() for line in lines]
-    texts = [value for value in texts if value]
+    source_indexes = [index for index, text in enumerate(texts) if text]
+    texts = [texts[index] for index in source_indexes]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-5",
+        "parser_version": "heuristic-6",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -64,6 +79,16 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         texts[0][:200],
     )
+    reams_header = next(
+        (
+            text
+            for text in texts[:8]
+            if re.fullmatch(r"REAMS[’']? SPRINGVILLE", text, re.IGNORECASE)
+        ),
+        None,
+    )
+    if reams_header:
+        result["merchant"] = reams_header
     for text in texts:
         date = DATE.search(text)
         if date and not result["purchased_at"]:
@@ -176,7 +201,100 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     result["items"] = sorted(
         [*missing, *result["items"]], key=lambda item: item["ocr_order"]
     )
+    split_summary = SPLIT_SUMMARY.search("\n".join(texts))
+    if split_summary:
+        subtotal, tax, total = map(_cents, split_summary.groups())
+        if subtotal + tax == total:
+            baseline_total = sum(item["price_cents"] or 0 for item in result["items"])
+            if baseline_total != subtotal:
+                items = _split_priced_items(lines, texts, source_indexes)
+                if items and sum(item["price_cents"] for item in items) == subtotal:
+                    result.update(
+                        items=items,
+                        subtotal_cents=subtotal,
+                        tax_cents=tax,
+                        total_cents=total,
+                    )
     return result
+
+
+def _split_priced_items(
+    lines: list[dict[str, Any]], texts: list[str], source_indexes: list[int]
+) -> list[dict[str, Any]]:
+    """Pair standalone flagged prices with adjacent names and product codes.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        Original OCR lines with optional confidence scores.
+    texts : list[str]
+        Nonempty OCR text fragments in reading order.
+    source_indexes : list[int]
+        Original OCR line index of each text fragment.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Candidate items for validation against the printed subtotal.
+    """
+    items: list[dict[str, Any]] = []
+    used_prices: set[int] = set()
+    for index, text in enumerate(texts):
+        if re.match(r"SUBTOTAL\b", text, re.IGNORECASE):
+            break
+        code = SPLIT_CODE.fullmatch(text)
+        if code is None or index < 2:
+            continue
+        weight = SPLIT_WEIGHT.fullmatch(code[2] or "")
+        if code[2] and not weight:
+            continue
+        price_index, name_index = index - 1, index - 2
+        price = SPLIT_PRICE.fullmatch(texts[price_index])
+        if price is None:
+            price_index, name_index = name_index, price_index
+            price = SPLIT_PRICE.fullmatch(texts[price_index])
+        name = texts[name_index]
+        if (
+            price is None
+            or price_index in used_prices
+            or EXCLUDE.search(name)
+            or not re.search(r"[A-Za-z]", name)
+            or SPLIT_CODE.fullmatch(name)
+            or AMOUNT.search(name)
+            or SPLIT_PRICE.fullmatch(name)
+        ):
+            continue
+        used_prices.add(price_index)
+        source_text = texts[index - 2 : index + 1]
+        sources = source_indexes[index - 2 : index + 1]
+        if not weight and index + 1 < len(texts):
+            weight = SPLIT_WEIGHT.fullmatch(texts[index + 1])
+            if weight:
+                sources.append(source_indexes[index + 1])
+                source_text.append(texts[index + 1])
+        scores = [
+            score
+            for source in sources
+            if isinstance(score := lines[source].get("confidence"), (int, float))
+            and not isinstance(score, bool)
+            and 0 <= score <= 1
+        ]
+        items.append(
+            {
+                "raw_name": name[:200],
+                "item_code": code[1],
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": weight[1].replace(",", ".") if weight else "1",
+                "unit": "lb" if weight else "each",
+                "price_cents": _cents(price[1]),
+                "ocr_confidence": round(min(scores), 4) if scores else None,
+                "source_rows": sources,
+                "source_text": source_text,
+                "ocr_order": name_index,
+            }
+        )
+    return items
 
 
 def _positioned_summary(lines: list[dict[str, Any]]) -> dict[str, int]:
@@ -398,4 +516,4 @@ def _cents(value: str) -> int:
         Amount in cents.
     """
     whole, fraction = re.split(r"[.,]", value)
-    return int(whole) * 100 + int(fraction)
+    return int(whole or "0") * 100 + int(fraction)

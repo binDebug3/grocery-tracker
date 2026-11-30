@@ -301,7 +301,7 @@ function addItem(item = {}, placement = 'bottom') {
   const category = document.createElement('label'); category.className = 'item-category'; category.append(label('Category', 'item-field-label'));
   const select = document.createElement('select'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select);
   const newOption = document.createElement('option'); newOption.value = '__new__'; newOption.textContent = '＋ New category'; select.append(newOption);
-  const newCategory = document.createElement('input'); newCategory.type = 'text'; newCategory.maxLength = 80; newCategory.placeholder = 'Category name'; newCategory.hidden = true; category.append(newCategory);
+  const newCategory = document.createElement('input'); newCategory.type = 'text'; newCategory.maxLength = 80; newCategory.setAttribute('aria-label', 'New category name'); newCategory.hidden = true; category.append(newCategory);
   select.addEventListener('change', () => { if (select.value === '__new__') { newCategory.hidden = false; newCategory.focus(); } });
   function finishCategory() {
     if (newCategory.hidden) return;
@@ -714,20 +714,25 @@ function renderSelectedPhoto(target) {
   const name = document.createElement('span'); name.textContent = file.name; open.append(name);
   open.addEventListener('click', () => openImage(selectedPhotoUrls[target], `Selected ${target} photo`));
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove'; remove.textContent = '×'; remove.setAttribute('aria-label', `Remove selected ${target} photo`);
-  remove.addEventListener('click', () => { selectedPhotos[target] = null; document.querySelector(`#${target}-file`).value = ''; renderSelectedPhoto(target); });
+  remove.addEventListener('click', () => { selectedPhotos[target] = null; renderSelectedPhoto(target); });
   tile.append(open, remove); preview.append(tile);
 }
 
-document.querySelectorAll('[data-file-target]').forEach(button => button.addEventListener('click', () => {
-  document.querySelector(`#${button.dataset.fileTarget}-file`).click();
-}));
-for (const target of ['receipt', 'groceries']) {
-  document.querySelector(`#${target}-file`).addEventListener('change', event => {
-    const file = event.currentTarget.files[0]; if (!file) return;
+document.querySelectorAll('[data-file-input]').forEach(button => {
+  button.addEventListener('click', () => {
+    document.getElementById(button.dataset.fileInput).click();
+  });
+});
+document.querySelectorAll('[data-photo-target]').forEach(input => {
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    const target = input.dataset.photoTarget;
     selectedPhotos[target] = file;
+    input.value = '';
     renderSelectedPhoto(target);
   });
-}
+});
 document.querySelector('#upload-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget; const message = document.querySelector('#upload-message'); const button = form.querySelector('[type=submit]');
   const receipt = selectedPhotos.receipt; const groceries = selectedPhotos.groceries;
@@ -739,7 +744,8 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   document.querySelector('#home-add-receipt').disabled = true;
   try {
     const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})});
-    form.reset(); selectedPhotos.receipt = null; selectedPhotos.groceries = null; renderSelectedPhoto('receipt'); renderSelectedPhoto('groceries');
+    form.reset(); document.querySelector('#groceries-picker').open = false;
+    selectedPhotos.receipt = null; selectedPhotos.groceries = null; renderSelectedPhoto('receipt'); renderSelectedPhoto('groceries');
     await loadReceipts(); await openReceipt(result.id);
     if (result.warning) document.querySelector('#save-message').textContent = result.warning;
   } catch (error) { message.textContent = error.message; dialog.showModal(); }
@@ -878,6 +884,7 @@ async function startTrackers() {
     }
     return;
   }
+  document.querySelector('#home-add-receipt').disabled = false;
   trackerSelect.disabled = false;
   trackerSelect.value = activeTracker.id;
   trackerManage.hidden = !['admin', 'owner'].includes(activeTracker.role);
