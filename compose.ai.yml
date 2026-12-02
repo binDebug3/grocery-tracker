@@ -1,0 +1,7 @@
+# Optional provider access for the app. Use together with compose.yml.
+services:
+  grocery:
+    networks: [backend, ai_egress]
+
+networks:
+  ai_egress:

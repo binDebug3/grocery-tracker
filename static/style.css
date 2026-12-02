@@ -442,3 +442,16 @@
   .coming-up-last::before { content: "Last bought "; }
   .coming-up-usual::before { content: "Usually every "; }
 }
+
+.settings-ai { margin-bottom: 16px; }
+.settings-ai label { display: flex; align-items: center; gap: 8px; margin-block: 10px; }
+.settings-ai input[type="checkbox"] { width: 16px; min-height: 16px; margin: 0; accent-color: #397f53; }
+.settings-ai .plain-link { margin-inline-start: 8px; }
+#ai-settings-status:empty { display: none; }
+.receipt-ai { margin-top: 16px; padding: 12px; border: 1px solid light-dark(#dce5da, var(--dark-border)); border-radius: 9px; }
+.receipt-ai h3 { margin: 0; font-size: 14px; }
+.receipt-ai p { margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
+.receipt-ai ul { list-style: none; margin: 0; padding: 0; }
+.receipt-ai li { padding-block: 8px; }
+.receipt-ai li .plain-link { margin-inline-start: 8px; }
+#ai-preview-body { max-height: 42vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; font-size: 12px; }

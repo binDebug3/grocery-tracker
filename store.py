@@ -15,7 +15,7 @@ import catalog
 from receipt_parser import PARSER_VERSION, SMITHS_HEADER, parse_lines
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
@@ -134,6 +134,11 @@ def initialize_schema(
             tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
             PRIMARY KEY (tracker_id, name)
+        );
+        CREATE TABLE IF NOT EXISTS tracker_ai_settings (
+            tracker_id TEXT PRIMARY KEY REFERENCES trackers(id) ON DELETE CASCADE,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            preview INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS restored_categories (
             tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,

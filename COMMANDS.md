@@ -62,3 +62,30 @@ Using a read-only copy of `grocery.sqlite`, verify a newly parsed and confirmed
 receipt has `parser_version`, `initial_parse_json`, and `final_review_json` in
 `receipt_parse_comparisons`. Retain the backup and comparison table when
 rolling back the app revision.
+
+## Configure optional AI receipt checks
+
+On an authorized deployment, set `GROCERY_AI_API_URL` to the complete
+OpenAI-compatible chat-completions URL, set `GROCERY_AI_MODEL`, and add
+`GROCERY_AI_API_KEY` if required in the protected service `.env`. Use HTTPS
+for hosted providers. For a local provider use an address reachable from the
+app container. Tracker owners choose whether receipt checks run and whether
+each request needs preview approval. They can test with a synthetic message
+from Settings.
+
+The main Compose file uses an internal app network. If this instance is
+approved to reach a provider outside that network, add `compose.ai.yml` as
+the second Compose file for both validation and deployment. It attaches an
+outbound-capable bridge to the app only. From the service directory, validate
+the combined files with:
+
+```sh
+sudo docker compose -f compose.yml -f compose.ai.yml config -q
+```
+
+After deploying the approved Git revision, test with a receipt fixture that
+has a missing purchase date or a totals mismatch. Cancel the preview once
+and verify review remains available. Then send one request and compare the
+correction with its cited OCR text before applying it. Disable AI in Settings
+to stop receipt checks. To remove the outbound network, recreate the app
+from the base Compose file during an authorized maintenance window.

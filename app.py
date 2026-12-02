@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import accounts
+import receipt_ai
 import store
 
 ROOT = Path(__file__).resolve().parent
@@ -179,6 +180,78 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return None
         return tracker_id
 
+    def ai_preferences(
+        self, connection: sqlite3.Connection, tracker_id: str
+    ) -> tuple[bool, bool]:
+        """Return opt-in and preview preferences for the selected tracker.
+
+        Parameters
+        ----------
+        connection : sqlite3.Connection
+            Open grocery database.
+        tracker_id : str
+            Authorized tracker.
+
+        Returns
+        -------
+        tuple[bool, bool]
+            Enabled and preview values, using opt-in defaults.
+        """
+        row = connection.execute(
+            "SELECT enabled, preview FROM tracker_ai_settings WHERE tracker_id = ?",
+            (tracker_id,),
+        ).fetchone()
+        return (bool(row["enabled"]), bool(row["preview"])) if row else (False, True)
+
+    def review_with_ai(self, path: str, payload: dict[str, Any]) -> None:
+        """Preview or run an evidence-linked check of an authorized receipt.
+
+        Parameters
+        ----------
+        path : str
+            Receipt AI review endpoint path.
+        payload : dict[str, Any]
+            Preview fingerprint supplied after user approval, if required.
+        """
+        with closing(store.connect(DATA_DIR)) as connection:
+            tracker_id = self.tracker_access(connection, path)
+            if tracker_id is None:
+                return
+            enabled, preview = self.ai_preferences(connection, tracker_id)
+            configured = receipt_ai.provider()
+            if not enabled or configured is None:
+                self.send_json(HTTPStatus.OK, {"status": "skipped"})
+                return
+            receipt = store.get_receipt(connection, path.split("/")[3])
+        if receipt is None:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
+            return
+        url, model = configured
+        check = receipt_ai.prepare_check(receipt, model)
+        if check is None:
+            self.send_json(HTTPStatus.OK, {"status": "skipped"})
+            return
+        body = check["body"]
+        fingerprint = receipt_ai.check_fingerprint(url, body)
+        approved = payload.get("approval")
+        if (preview or approved is not None) and approved != fingerprint:
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "status": "preview",
+                    "destination": url,
+                    "body": body,
+                    "approval": fingerprint,
+                },
+            )
+            return
+        try:
+            suggestions = receipt_ai.read_suggestions(receipt_ai.chat(url, body), check)
+        except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
+            self.send_json(HTTPStatus.OK, {"status": "unavailable"})
+            return
+        self.send_json(HTTPStatus.OK, {"status": "checked", "suggestions": suggestions})
+
     def manage_trackers(
         self, connection: sqlite3.Connection, path: str, payload: dict[str, Any]
     ) -> None:
@@ -225,6 +298,20 @@ class GroceryHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Tracker unavailable"})
             return
         action = segments[1] if len(segments) == 2 else ""
+        if action == "ai-settings" and self.command == "GET":
+            enabled, preview = self.ai_preferences(connection, tracker_id)
+            configured = receipt_ai.provider()
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "enabled": enabled,
+                    "preview": preview,
+                    "provider": {"url": configured[0], "model": configured[1]}
+                    if configured
+                    else None,
+                },
+            )
+            return
         if action == "category-counts" and self.command == "GET":
             self.send_json(
                 HTTPStatus.OK, store.category_item_counts(connection, tracker_id)
@@ -260,6 +347,47 @@ class GroceryHandler(BaseHTTPRequestHandler):
             connection.execute(
                 "UPDATE trackers SET name = ? WHERE id = ?", (name, tracker_id)
             )
+        elif action == "ai-settings":
+            new_enabled, new_preview = payload.get("enabled"), payload.get("preview")
+            if type(new_enabled) is not bool or type(new_preview) is not bool:
+                raise ValueError("Choose whether to enable AI and preview requests")
+            if new_enabled and receipt_ai.provider() is None:
+                raise ValueError(
+                    "The server operator must configure an AI provider first"
+                )
+            connection.execute(
+                "INSERT INTO tracker_ai_settings VALUES (?, ?, ?) "
+                "ON CONFLICT(tracker_id) DO UPDATE SET enabled=excluded.enabled, preview=excluded.preview",
+                (tracker_id, new_enabled, new_preview),
+            )
+        elif action == "test-ai":
+            configured = receipt_ai.provider()
+            if configured is None:
+                raise ValueError(
+                    "The server operator must configure an AI provider first"
+                )
+            connection.rollback()
+            try:
+                response = receipt_ai.chat(
+                    configured[0],
+                    {
+                        "model": configured[1],
+                        "messages": [
+                            {"role": "user", "content": "Reply with the word ready."}
+                        ],
+                        "max_tokens": 32,
+                    },
+                )
+                if not response.strip():
+                    raise ValueError("Provider returned empty text")
+            except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
+                self.send_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "Could not reach the configured AI model"},
+                )
+                return
+            self.send_json(HTTPStatus.OK, {"status": "ready"})
+            return
         elif action in {"archive-category", "restore-category"}:
             count = payload.get("expected_count")
             if count is not None and (type(count) is not int or count < 0):
@@ -421,6 +549,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
         try:
             payload = self.read_json()
             path = urlparse(self.path).path
+            if path.startswith("/api/receipts/") and path.endswith("/ai-review"):
+                self.review_with_ai(path, payload)
+                return
             with closing(store.connect(DATA_DIR)) as connection:
                 if path == "/api/trackers" or path.startswith("/api/trackers/"):
                     self.manage_trackers(connection, path, payload)

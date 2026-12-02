@@ -17,6 +17,9 @@ services:
       GROCERY_AUTH_PROXY: oauth2-proxy
       GROCERY_ADMIN_SUBJECT: ${GROCERY_ADMIN_SUBJECT:?Set the Authentik subject of the grocery admin}
       GROCERY_TEMPORAL_ADDRESS: temporal:7233
+      GROCERY_AI_API_URL: ${GROCERY_AI_API_URL:-}
+      GROCERY_AI_MODEL: ${GROCERY_AI_MODEL:-}
+      GROCERY_AI_API_KEY: ${GROCERY_AI_API_KEY:-}
     networks: [backend]
     volumes:
       - grocery_data:/data

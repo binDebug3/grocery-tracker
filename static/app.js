@@ -60,7 +60,11 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   backView.hidden = !currentPage?.hasPrevious;
   if (name !== 'review') receiptOpenVersion += 1;
   if (name !== 'review' && !views.review.hidden && reviewFormDirty) saveDraft(true);
-  if (name !== 'review') clearTimeout(reviewPollTimer);
+  if (name !== 'review') {
+    clearTimeout(reviewPollTimer);
+    if (aiPreview.open) aiPreview.close('cancel');
+    receiptAICheck = null;
+  }
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules', settings: 'Settings'};
   document.querySelector('#page-title').textContent = titles[name];
@@ -1054,6 +1058,133 @@ async function startCatalogLookup(receipt) {
   catch (error) { catalogRequests.delete(receipt.id); document.querySelector('#save-message').textContent = error.message; }
 }
 
+const aiPreview = document.querySelector('#ai-preview-dialog');
+const aiReviewPanel = document.querySelector('#receipt-ai');
+const aiReviewStatus = document.querySelector('#receipt-ai-status');
+const aiReviewProposals = document.querySelector('#receipt-ai-proposals');
+let receiptAICheck = null;
+const aiFields = {
+  merchant: ['Store', 'merchant'], purchased_at: ['Purchase date', 'purchased_at'],
+  total_cents: ['Receipt total', 'total'], tax_cents: ['Tax', 'tax'],
+  name: ['Item name', '.item-name input'], quantity: ['Quantity', '.item-qty input'],
+  unit: ['Unit', '.item-unit input'], price_cents: ['Line price', '.item-price input'],
+};
+
+function activeReceiptCheck(check) {
+  return receiptAICheck === check && !views.review.hidden && currentReceipt?.id === check.id
+    && currentReceipt.status === 'needs_review';
+}
+
+function previewAI(check) {
+  document.querySelector('#ai-preview-destination').textContent = check.destination;
+  document.querySelector('#ai-preview-body').textContent = JSON.stringify({
+    ...check.body,
+    messages: check.body.messages.map(message => ({
+      ...message,
+      content: message.role === 'user' ? JSON.parse(message.content) : message.content,
+    })),
+  }, null, 2);
+  aiPreview.returnValue = 'cancel';
+  aiPreview.showModal();
+  return new Promise(resolve => {
+    aiPreview.addEventListener('close', () => resolve(aiPreview.returnValue === 'send'), {once: true});
+  });
+}
+
+function renderReceiptAI(check) {
+  aiReviewPanel.hidden = !check || check.status === 'skipped';
+  aiReviewProposals.replaceChildren();
+  if (!check || aiReviewPanel.hidden) return;
+  const messages = {
+    loading: 'Checking receipt…', preview: 'Review the data before sending.',
+    unavailable: 'AI check unavailable. You can continue reviewing this receipt.',
+    cancelled: 'AI check skipped.',
+    checked: 'Compare suggestions with the original receipt before applying.',
+  };
+  aiReviewStatus.textContent = messages[check.status];
+  if (check.status !== 'checked') return;
+
+  for (const proposal of check.suggestions) {
+    const {row, field, value, original, item_name: itemName, evidence} = proposal;
+    const [caption, selector] = aiFields[field];
+    const input = row === null
+      ? document.querySelector('#review-form').elements[selector]
+      : check.editors[row]?.querySelector(selector);
+    const item = input?.closest('.item-editor');
+    if (!input?.isConnected || (item && item.dataset.rawName !== check.rawNames[row])) continue;
+    const moneyField = field.endsWith('_cents');
+    const originalValue = original ?? ({quantity: '1', unit: 'each'}[field] || '');
+    const matches = () => input.isConnected && (moneyField
+      ? (input.value === '' ? null : cents(input.value)) === original
+      : input.value === String(originalValue));
+    if (!matches() || (item && field !== 'name' && item.querySelector('.item-name input').value !== itemName)) continue;
+    const rowElement = document.createElement('li');
+    const title = document.createElement('strong');
+    const shown = moneyField ? money(value) : value;
+    title.textContent = `${itemName ? `${itemName} · ` : ''}${caption} → ${shown}`;
+    const source = document.createElement('p');
+    source.textContent = evidence.join(' · ');
+    const apply = document.createElement('button');
+    apply.type = 'button'; apply.className = 'secondary-button'; apply.textContent = 'Apply';
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button'; dismiss.className = 'plain-link'; dismiss.textContent = 'Dismiss';
+    function removeProposal() {
+      check.suggestions = check.suggestions.filter(candidate => candidate !== proposal);
+      rowElement.remove();
+      if (!aiReviewProposals.childElementCount) aiReviewStatus.textContent = 'No pending AI suggestions.';
+    }
+    apply.addEventListener('click', () => {
+      if (!activeReceiptCheck(check) || !matches()) {
+        aiReviewStatus.textContent = 'This field changed. Review it against the receipt.';
+        apply.disabled = true;
+        return;
+      }
+      input.value = moneyField ? (value / 100).toFixed(2) : value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      removeProposal();
+    });
+    dismiss.addEventListener('click', removeProposal);
+    rowElement.append(title, source, apply, dismiss);
+    aiReviewProposals.append(rowElement);
+  }
+  if (!aiReviewProposals.childElementCount) aiReviewStatus.textContent = 'No applicable AI suggestions.';
+}
+
+async function checkReceiptWithAI(receipt) {
+  if (receipt.status !== 'needs_review' || receipt.deleted_at || !receipt.suggestions) return;
+  if (receiptAICheck?.id === receipt.id) return;
+  const parsedItems = receipt.suggestions.items;
+  const editors = [...document.querySelectorAll('.item-editor')];
+  const rawNames = parsedItems.map(item => item.raw_name || item.name || '');
+  const sameRows = editors.length === rawNames.length && editors.every(
+    (editor, index) => editor.dataset.rawName === rawNames[index] &&
+      (editor.dataset.itemCode || '') === (parsedItems[index].item_code || ''),
+  );
+  const check = {id: receipt.id, status: 'skipped', editors: sameRows ? editors : [], rawNames};
+  receiptAICheck = check;
+  const path = `/api/receipts/${receipt.id}/ai-review`;
+  try {
+    let response = await request(path, {method: 'POST', body: '{}'});
+    while (response.status === 'preview' && activeReceiptCheck(check)) {
+      check.status = 'preview';
+      renderReceiptAI(check);
+      if (!await previewAI(response) || !activeReceiptCheck(check)) {
+        check.status = 'cancelled';
+        if (activeReceiptCheck(check)) renderReceiptAI(check);
+        return;
+      }
+      check.status = 'loading';
+      renderReceiptAI(check);
+      response = await request(path, {method: 'POST', body: JSON.stringify({approval: response.approval})});
+    }
+    check.status = response.status === 'preview' ? 'cancelled' : response.status;
+    check.suggestions = response.suggestions || [];
+  } catch (_) {
+    check.status = 'unavailable';
+  }
+  if (activeReceiptCheck(check)) renderReceiptAI(check);
+}
+
 async function pollReceipt(id) {
   if (views.review.hidden || currentReceipt?.id !== id) return;
   try {
@@ -1064,6 +1195,7 @@ async function pollReceipt(id) {
     renderOcr(updated);
     updateProcessingBanner(updated);
     applySuggestions(updated);
+    checkReceiptWithAI(updated);
     if (!updated.catalog_status) startCatalogLookup(updated);
     if (updated.catalog_status === 'complete') document.querySelector('#save-message').textContent = reviewFormDirty ? 'Product names are ready; reopen this receipt to see them without losing edits.' : 'Check product names against the receipt.';
     else if (updated.catalog_status === 'failed') document.querySelector('#save-message').textContent = 'Name lookup failed. Reopen this receipt to retry.';
@@ -1106,6 +1238,10 @@ async function openReceipt(id, fromHistory = false) {
     document.querySelector('#restore-receipt').hidden = !receipt.deleted_at;
     if (!restored) document.querySelector('#draft-status').textContent = '';
     document.querySelector('#save-message').textContent = receipt.deleted_at ? 'This receipt is in Trash. Restore it to edit.' : receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review', id, fromHistory);
+    renderReceiptAI(null);
+    if (aiPreview.open) aiPreview.close('cancel');
+    receiptAICheck = null;
+    checkReceiptWithAI(receipt);
     startCatalogLookup(receipt);
     if (['uploaded', 'processing'].includes(receipt.status) || (receipt.status === 'needs_review' && (receipt.catalog_status === 'processing' || catalogRequests.has(id)))) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
@@ -1520,11 +1656,54 @@ async function loadCategorySettings() {
   }
 }
 
+const aiSettingsForm = document.querySelector('#ai-settings-form');
+const aiSettingsStatus = document.querySelector('#ai-settings-status');
+const aiTestButton = document.querySelector('#test-ai');
+
+async function loadAISettings() {
+  const settings = await request(`/api/trackers/${activeTracker.id}/ai-settings`);
+  const {enabled, preview} = aiSettingsForm.elements;
+  enabled.checked = settings.enabled;
+  enabled.disabled = !settings.provider;
+  preview.checked = settings.preview;
+  preview.disabled = !settings.provider;
+  aiSettingsForm.querySelector('[type="submit"]').disabled = !settings.provider;
+  aiTestButton.disabled = !settings.provider;
+  document.querySelector('#ai-provider').textContent = settings.provider
+    ? `${settings.provider.model} · ${settings.provider.url}`
+    : 'An instance operator can configure a local or hosted provider on the server.';
+}
+
+aiSettingsForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const {enabled, preview} = aiSettingsForm.elements;
+  try {
+    await trackerAction('ai-settings', {enabled: enabled.checked, preview: preview.checked});
+    aiSettingsStatus.textContent = 'AI settings saved.';
+  } catch (error) {
+    aiSettingsStatus.textContent = error.message;
+  }
+});
+aiTestButton.addEventListener('click', async () => {
+  aiTestButton.disabled = true;
+  aiSettingsStatus.textContent = 'Testing with a sample message…';
+  try {
+    await trackerAction('test-ai', {});
+    aiSettingsStatus.textContent = 'AI provider connected.';
+  } catch (error) {
+    aiSettingsStatus.textContent = error.message;
+  } finally {
+    aiTestButton.disabled = false;
+  }
+});
+
 async function loadSettings() {
   trackerSettings.hidden = !['admin', 'owner'].includes(activeTracker.role);
   const categorySettings = document.querySelector('#category-settings');
   categorySettings.hidden = trackerSettings.hidden;
+  document.querySelector('#settings-ai').hidden = trackerSettings.hidden;
   if (trackerSettings.hidden) return;
+  loadAISettings().catch(error => { aiSettingsStatus.textContent = error.message; });
   loadCategorySettings().catch(error => {
     document.querySelector('#category-settings-message').textContent = error.message;
   });

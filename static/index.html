@@ -61,6 +61,11 @@
             </div>
             <div id="item-list"></div>
             <button type="button" class="secondary-button add-item-bottom" id="add-item-bottom">＋ Add item at bottom</button>
+            <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>
+              <h3 id="receipt-ai-title">AI receipt check</h3>
+              <p id="receipt-ai-status" role="status"></p>
+              <ul id="receipt-ai-proposals"></ul>
+            </section>
             <details id="receipt-check" class="receipt-check"><summary id="receipt-check-summary">Checking totals</summary><div id="receipt-check-detail"></div></details>
             <div class="form-footer"><span id="save-message" role="status"></span><button type="submit" class="primary-button">Confirm purchase</button></div>
             <details id="ocr-panel" class="ocr-panel" hidden><summary>Recognized text <span id="ocr-engine"></span></summary><p id="ocr-message"></p><pre id="ocr-lines"></pre></details>
@@ -106,6 +111,17 @@
           <h2>Appearance</h2>
           <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         </section>
+        <section class="surface settings-ai" id="settings-ai" hidden>
+          <h2>AI assistance</h2>
+          <p id="ai-provider" class="fine-print"></p>
+          <form id="ai-settings-form">
+            <label><input type="checkbox" name="enabled"> Automatically check incomplete or mismatched receipts</label>
+            <label><input type="checkbox" name="preview" checked> Preview data before sending</label>
+            <button type="submit" class="secondary-button">Save AI settings</button>
+            <button type="button" class="plain-link" id="test-ai">Test connection</button>
+            <p id="ai-settings-status" role="status"></p>
+          </form>
+        </section>
         <section id="category-settings" class="surface" hidden>
           <h2>Categories</h2>
           <p class="fine-print">Removing a category hides it from new choices. You can keep or move its saved items.</p>
@@ -135,6 +151,15 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings">⚙<span>Settings</span></button></nav>
+  <dialog id="ai-preview-dialog" aria-labelledby="ai-preview-title">
+    <form method="dialog">
+      <h2 id="ai-preview-title">Review data before sending</h2>
+      <p id="ai-preview-destination"></p>
+      <pre id="ai-preview-body" tabindex="0" aria-label="Request data"></pre>
+      <button value="send" class="primary-button">Send</button>
+      <button value="cancel" class="plain-link" autofocus>Cancel</button>
+    </form>
+  </dialog>
   <dialog id="category-remove-dialog" aria-labelledby="category-remove-question">
     <form method="dialog">
       <h2 id="category-remove-question"></h2>
