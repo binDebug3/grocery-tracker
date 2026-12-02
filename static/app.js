@@ -59,6 +59,10 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   }
   backView.hidden = !currentPage?.hasPrevious;
   if (name !== 'review') receiptOpenVersion += 1;
+  if (name !== 'insights') {
+    clearTimeout(mergeRefreshTimer);
+    mergeRefreshVersion += 1;
+  }
   if (name !== 'review' && !views.review.hidden && reviewFormDirty) saveDraft(true);
   if (name !== 'review') {
     clearTimeout(reviewPollTimer);
@@ -239,6 +243,7 @@ async function saveInsightItems(field, items, value) {
     }
   }
   if (field === 'name') renderComingUp();
+  scheduleMergeSuggestions();
 }
 
 const uncategorizedDialog = document.querySelector('#uncategorized-purchases');
@@ -364,6 +369,7 @@ const mergeSource = mergeForm.elements.source;
 const mergeDestination = mergeForm.elements.destination;
 const mergeMessage = document.querySelector('#merge-message');
 let mergeGroups = [];
+let suggestedMerge = false;
 
 function mergeOptions(select, groups) {
   select.replaceChildren(new Option('Choose an item', ''));
@@ -371,6 +377,9 @@ function mergeOptions(select, groups) {
 }
 
 document.querySelector('#open-merge').addEventListener('click', () => {
+  suggestedMerge = false;
+  mergeSource.closest('label').hidden = false;
+  mergeSource.required = true;
   mergeGroups = productGroups(purchases);
   const units = mergeGroups.map(group => group.unit);
   mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)));
@@ -385,8 +394,10 @@ mergeSource.addEventListener('change', () => {
 });
 mergeForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const source = mergeGroups.find(group => group.key === mergeSource.value);
   const destination = mergeGroups.find(group => group.key === mergeDestination.value);
+  const source = suggestedMerge
+    ? mergeGroups.find(group => group !== destination)
+    : mergeGroups.find(group => group.key === mergeSource.value);
   if (!source || !destination || source.key === destination.key || source.unit !== destination.unit) return;
   const button = mergeForm.querySelector('[type="submit"]');
   if (button.disabled) return;
@@ -401,6 +412,100 @@ mergeForm.addEventListener('submit', async event => {
     button.disabled = false;
   }
 });
+
+const mergeSuggestionsButton = document.querySelector('#open-merge-suggestions');
+const mergeSuggestionsDialog = document.querySelector('#merge-suggestions');
+const mergeSuggestionList = document.querySelector('#merge-suggestion-list');
+const dismissedMergePairs = new Set();
+let mergeSuggestions = [];
+let mergeRevision = null;
+let mergeRefreshTimer;
+let mergeRefreshVersion = 0;
+
+function mergePairKey(suggestion) {
+  return JSON.stringify([suggestion.unit, ...suggestion.items.map(name => name.toLowerCase()).sort()]);
+}
+
+function renderMergeSuggestions() {
+  const groups = new Map(productGroups(purchases).map(group => [group.key, group]));
+  const visible = mergeSuggestions.flatMap(suggestion => {
+    if (dismissedMergePairs.has(mergePairKey(suggestion))) return [];
+    const pair = suggestion.items.map(name => groups.get(`${name.toLowerCase()}|${suggestion.unit}`));
+    return pair.every(Boolean) ? [{suggestion, pair}] : [];
+  });
+  mergeSuggestionsButton.textContent = `View possible merges (${visible.length})`;
+  mergeSuggestionsButton.disabled = !visible.length;
+  mergeSuggestionList.replaceChildren();
+  if (!visible.length) mergeSuggestionList.append(label('No possible merges to review.'));
+  for (const {suggestion, pair} of visible) {
+    const row = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = pair.map(group => group.name).join(' / ');
+    const detail = label(`${unitDescription(suggestion.unit)} · ${suggestion.reason}`, 'fine-print');
+    const review = document.createElement('button');
+    review.type = 'button'; review.className = 'secondary-button'; review.textContent = 'Review merge';
+    review.addEventListener('click', () => {
+      suggestedMerge = true;
+      mergeGroups = pair;
+      mergeSource.closest('label').hidden = true;
+      mergeSource.required = false;
+      mergeOptions(mergeDestination, pair);
+      mergeMessage.textContent = '';
+      mergeSuggestionsDialog.close();
+      mergeDialog.showModal();
+    });
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button'; dismiss.className = 'plain-link'; dismiss.textContent = 'Dismiss';
+    dismiss.addEventListener('click', () => {
+      dismissedMergePairs.add(mergePairKey(suggestion));
+      renderMergeSuggestions();
+    });
+    row.append(title, detail, review, dismiss);
+    mergeSuggestionList.append(row);
+  }
+}
+
+async function refreshMergeSuggestions(version) {
+  const active = () => !views.insights.hidden && version === mergeRefreshVersion;
+  if (!active()) return;
+  const path = '/api/insights/merge-suggestions';
+  try {
+    let result = await request(path, {method: 'POST', body: JSON.stringify({known: mergeRevision})});
+    if (!active() || result.status === 'unchanged') return;
+    while (result.status === 'preview' && active()) {
+      if (!await previewAI(result)) {
+        if (active()) {
+          mergeRevision = result.approval;
+          mergeSuggestions = [];
+          renderMergeSuggestions();
+        }
+        return;
+      }
+      if (!active()) return;
+      result = await request(path, {method: 'POST', body: JSON.stringify({approval: result.approval})});
+    }
+    if (!active()) return;
+    mergeRevision = result.revision || null;
+    mergeSuggestions = result.suggestions || [];
+    renderMergeSuggestions();
+  } catch (_) {
+    if (!active()) return;
+    mergeRevision = null;
+    mergeSuggestions = [];
+    renderMergeSuggestions();
+  }
+}
+
+function scheduleMergeSuggestions() {
+  if (views.insights.hidden) return;
+  clearTimeout(mergeRefreshTimer);
+  const version = ++mergeRefreshVersion;
+  renderMergeSuggestions();
+  mergeRefreshTimer = setTimeout(() => refreshMergeSuggestions(version), 250);
+}
+
+mergeSuggestionsButton.addEventListener('click', () => mergeSuggestionsDialog.showModal());
+document.querySelector('#close-merge-suggestions').addEventListener('click', () => mergeSuggestionsDialog.close());
 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
@@ -652,6 +757,7 @@ async function loadInsights() {
     renderSpendingChart();
     renderProductList();
     renderComingUp();
+    scheduleMergeSuggestions();
   } catch (error) {
     document.querySelector('#insight-metrics').textContent = error.message;
     if (!document.querySelector('#coming-up-items').childElementCount) {
@@ -1263,6 +1369,7 @@ function ruleActions(card, identity, fields) {
     message.textContent = '';
     try {
       await request('/api/rules', {method: 'PUT', body: JSON.stringify({...identity, ...values, action})});
+      mergeRevision = null;
       await loadRules();
       message.textContent = action === 'delete' ? 'Rule deleted.' : 'Rule saved.';
     } catch (error) {
@@ -1528,7 +1635,7 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
 });
 document.querySelector('#rule-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget; const payload = Object.fromEntries(new FormData(form));
-  try { await request('/api/rules', {method: 'POST', body: JSON.stringify(payload)}); form.reset(); document.querySelector('#rule-message').textContent = 'Rule saved.'; loadRules(); }
+  try { await request('/api/rules', {method: 'POST', body: JSON.stringify(payload)}); form.reset(); mergeRevision = null; document.querySelector('#rule-message').textContent = 'Rule saved.'; loadRules(); }
   catch (error) { document.querySelector('#rule-message').textContent = error.message; }
 });
 for (const field of ['merchant', 'match_text', 'name']) {
@@ -1679,6 +1786,8 @@ aiSettingsForm.addEventListener('submit', async event => {
   const {enabled, preview} = aiSettingsForm.elements;
   try {
     await trackerAction('ai-settings', {enabled: enabled.checked, preview: preview.checked});
+    mergeRevision = null;
+    mergeSuggestions = [];
     aiSettingsStatus.textContent = 'AI settings saved.';
   } catch (error) {
     aiSettingsStatus.textContent = error.message;

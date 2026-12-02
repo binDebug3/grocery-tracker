@@ -468,7 +468,7 @@ def list_insight_purchases(
         row["items"] = [
             dict(item)
             for item in connection.execute(
-                "SELECT id, raw_name, name, category, quantity, unit, price_cents "
+                "SELECT id, raw_name, name, category, quantity, unit, price_cents, item_code "
                 "FROM items WHERE receipt_id = ? ORDER BY position",
                 (row["id"],),
             )

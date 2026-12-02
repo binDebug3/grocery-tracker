@@ -69,7 +69,7 @@ On an authorized deployment, set `GROCERY_AI_API_URL` to the complete
 OpenAI-compatible chat-completions URL, set `GROCERY_AI_MODEL`, and add
 `GROCERY_AI_API_KEY` if required in the protected service `.env`. Use HTTPS
 for hosted providers. For a local provider use an address reachable from the
-app container. Tracker owners choose whether receipt checks run and whether
+app container. Tracker owners choose whether receipt checks and merge suggestions run and whether
 each request needs preview approval. They can test with a synthetic message
 from Settings.
 
@@ -86,6 +86,8 @@ sudo docker compose -f compose.yml -f compose.ai.yml config -q
 After deploying the approved Git revision, test with a receipt fixture that
 has a missing purchase date or a totals mismatch. Cancel the preview once
 and verify review remains available. Then send one request and compare the
-correction with its cited OCR text before applying it. Disable AI in Settings
+correction with its cited OCR text before applying it. In Insights, use two
+same-unit fixture items with similar names. Verify the suggestion count
+updates and the merge saves only after you choose which name to keep. Disable AI in Settings
 to stop receipt checks. To remove the outbound network, recreate the app
 from the base Compose file during an authorized maintenance window.

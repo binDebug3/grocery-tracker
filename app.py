@@ -226,14 +226,75 @@ class GroceryHandler(BaseHTTPRequestHandler):
         if receipt is None:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
             return
+        self.send_ai_suggestions(
+            configured[0],
+            payload,
+            preview,
+            receipt_ai.prepare_check(receipt, configured[1]),
+            receipt_ai.read_suggestions,
+        )
+
+    def suggest_merges_with_ai(self, path: str, payload: dict[str, Any]) -> None:
+        """Review shortlisted item pairs for one authorized tracker.
+
+        Parameters
+        ----------
+        path : str
+            Merge suggestion endpoint path.
+        payload : dict[str, Any]
+            Known result revision or fingerprint for an approved preview.
+        """
+        with closing(store.connect(DATA_DIR)) as connection:
+            tracker_id = self.tracker_access(connection, path)
+            if tracker_id is None:
+                return
+            enabled, preview = self.ai_preferences(connection, tracker_id)
+            configured = receipt_ai.provider()
+            if not enabled or configured is None:
+                self.send_json(HTTPStatus.OK, {"status": "skipped"})
+                return
+            purchases = store.list_insight_purchases(connection, tracker_id)
         url, model = configured
-        check = receipt_ai.prepare_check(receipt, model)
+        self.send_ai_suggestions(
+            url,
+            payload,
+            preview,
+            receipt_ai.prepare_merges(purchases, model),
+            receipt_ai.read_merge_suggestions,
+        )
+
+    def send_ai_suggestions(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        preview: bool,
+        check: dict[str, Any] | None,
+        read_result: Callable[[str, dict[str, Any]], list[dict[str, Any]]],
+    ) -> None:
+        """Apply preview and result validation to one provider request.
+
+        Parameters
+        ----------
+        url : str
+            Configured provider URL.
+        payload : dict[str, Any]
+            Optional approval and already reviewed revision.
+        preview : bool
+            Whether the tracker requires preview approval.
+        check : dict[str, Any] or None
+            Prepared provider body and trusted local context.
+        read_result : callable
+            Validator for the task-specific response.
+        """
         if check is None:
             self.send_json(HTTPStatus.OK, {"status": "skipped"})
             return
         body = check["body"]
         fingerprint = receipt_ai.check_fingerprint(url, body)
         approved = payload.get("approval")
+        if payload.get("known") == fingerprint:
+            self.send_json(HTTPStatus.OK, {"status": "unchanged"})
+            return
         if (preview or approved is not None) and approved != fingerprint:
             self.send_json(
                 HTTPStatus.OK,
@@ -246,11 +307,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
             )
             return
         try:
-            suggestions = receipt_ai.read_suggestions(receipt_ai.chat(url, body), check)
+            suggestions = read_result(receipt_ai.chat(url, body), check)
         except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
             self.send_json(HTTPStatus.OK, {"status": "unavailable"})
             return
-        self.send_json(HTTPStatus.OK, {"status": "checked", "suggestions": suggestions})
+        self.send_json(
+            HTTPStatus.OK,
+            {"status": "checked", "suggestions": suggestions, "revision": fingerprint},
+        )
 
     def manage_trackers(
         self, connection: sqlite3.Connection, path: str, payload: dict[str, Any]
@@ -551,6 +615,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             if path.startswith("/api/receipts/") and path.endswith("/ai-review"):
                 self.review_with_ai(path, payload)
+                return
+            if path == "/api/insights/merge-suggestions":
+                self.suggest_merges_with_ai(path, payload)
                 return
             with closing(store.connect(DATA_DIR)) as connection:
                 if path == "/api/trackers" or path.startswith("/api/trackers/"):

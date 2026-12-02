@@ -16,14 +16,20 @@ review in `receipt_parse_comparisons`. Existing confirmed receipts have no
 original parser snapshot unless one was recorded, and older unconfirmed
 receipts can capture a baseline from saved OCR when first confirmed.
 
-## Optional AI receipt checks
+## Optional AI assistance
 
 An instance operator can configure a chat-completions provider. A tracker
 owner can enable checks in Settings. When an incomplete or mismatched OCR
 result opens for review, the app can send relevant text and parsed values
 and offer corrections with cited receipt lines. Preview is enabled by default.
 Reviewers apply corrections individually. The normal review remains available
-when the provider is unavailable. See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
+when the provider is unavailable.
+
+With AI enabled, Insights checks same-unit item pairs after relevant edits
+and when the view opens. The provider sees shortlisted names, units, and
+why each pair was selected. **View possible merges** shows the suggestions.
+Choose the saved name and confirm to merge, or dismiss a suggestion for the
+current session. See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
 
 ## Coming Up
 
