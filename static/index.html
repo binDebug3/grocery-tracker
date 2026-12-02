@@ -18,7 +18,6 @@
         <button class="nav-link" data-view="insights">▥ <span>Insights</span></button>
         <button class="nav-link" data-view="rules">◇ <span>Rules</span></button>
       </nav>
-      <div class="sidebar-note">A private record of what came home.</div>
     </aside>
     <main>
       <header class="topbar">
@@ -108,18 +107,8 @@
   <dialog id="uncategorized-purchases" aria-labelledby="uncategorized-title">
     <div class="uncategorized-dialog-content">
       <div class="dialog-head"><h2 id="uncategorized-title">Uncategorized purchases</h2><button type="button" class="close-button" id="close-uncategorized" aria-label="Close">×</button></div>
-      <div id="uncategorized-list"></div>
+      <p id="uncategorized-status" class="fine-print" role="status"></p><div id="uncategorized-list"></div>
     </div>
-  </dialog>
-  <dialog id="insight-edit-dialog" aria-labelledby="insight-edit-title">
-    <form id="insight-edit-form">
-      <div class="dialog-head"><h2 id="insight-edit-title"></h2><button type="button" class="close-button" id="cancel-insight-edit" aria-label="Cancel">×</button></div>
-      <p id="insight-edit-scope"></p>
-      <label><span id="insight-edit-label"></span><input name="value" required></label>
-      <datalist id="insight-category-options"></datalist>
-      <p id="insight-edit-message" role="status"></p>
-      <button type="submit" class="primary-button">Save</button>
-    </form>
   </dialog>
   <dialog id="upload-dialog" aria-labelledby="upload-title">
     <form id="upload-form">

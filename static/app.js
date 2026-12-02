@@ -196,80 +196,130 @@ function productGroups(source) {
   return [...groups.values()].sort((a, b) => b.observations.length - a.observations.length || a.name.localeCompare(b.name));
 }
 
-const insightEditDialog = document.querySelector('#insight-edit-dialog');
-const insightEditForm = document.querySelector('#insight-edit-form');
-let insightEdit = null;
-
 function unitDescription(unit) {
   return unit.toLowerCase() === 'each' ? 'each' : `per ${unit}`;
 }
 
-function openInsightEdit(field, items, value) {
-  const isCategory = field === 'category';
-  insightEdit = {field, item_ids: items.map(item => item.id)};
-  document.querySelector('#insight-edit-title').textContent = isCategory ? 'Categorize purchase' : 'Rename repeat purchase';
-  document.querySelector('#insight-edit-label').textContent = isCategory ? 'Category' : 'Item name';
-  document.querySelector('#insight-edit-scope').textContent = isCategory
-    ? items[0].name
-    : `Renames ${items.length} purchases in the selected period.`;
-  document.querySelector('#insight-edit-message').textContent = '';
-  const input = insightEditForm.elements.value;
-  input.maxLength = isCategory ? 80 : 200;
-  input.value = value;
-  if (isCategory) {
-    document.querySelector('#insight-category-options').replaceChildren(
-      ...categories.filter(name => name !== 'Uncategorized').map(name => new Option(name)),
-    );
-    input.setAttribute('list', 'insight-category-options');
-  } else {
-    input.removeAttribute('list');
+async function saveInsightItems(field, items, value) {
+  const ids = new Set(items.map(item => item.id));
+  await request('/api/insights/items', {
+    method: 'PUT', body: JSON.stringify({field, item_ids: [...ids], value}),
+  });
+  for (const purchase of purchases) {
+    for (const item of purchase.items) {
+      if (ids.has(item.id)) item[field] = value;
+    }
   }
-  insightEditDialog.showModal();
-  input.select();
 }
-
-document.querySelector('#cancel-insight-edit').addEventListener('click', () => insightEditDialog.close());
-insightEditForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  const value = insightEditForm.elements.value.value.trim();
-  const save = insightEditForm.querySelector('[type=submit]');
-  if (!insightEdit || !value || save.disabled) return;
-  const edit = insightEdit;
-  save.disabled = true;
-  try {
-    await request('/api/insights/items', {method: 'PUT', body: JSON.stringify({...edit, value})});
-    if (insightEdit === edit) insightEditDialog.close();
-    await loadInsights();
-  } catch (error) {
-    if (insightEdit === edit) document.querySelector('#insight-edit-message').textContent = error.message;
-  } finally {
-    save.disabled = false;
-  }
-});
 
 const uncategorizedDialog = document.querySelector('#uncategorized-purchases');
 const categorizePurchases = document.querySelector('#categorize-purchases');
-const openUncategorized = () => uncategorizedDialog.showModal();
+const uncategorizedStatus = document.querySelector('#uncategorized-status');
+function openUncategorized() {
+  uncategorizedStatus.textContent = '';
+  uncategorizedDialog.showModal();
+}
 categorizePurchases.addEventListener('click', openUncategorized);
 document.querySelector('#close-uncategorized').addEventListener('click', () => uncategorizedDialog.close());
 
-function renderUncategorized(items, showButton) {
+function renderInsightCategories(refreshList = true) {
+  const items = itemRows(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)));
+  const totals = totalsBy(items, item => item.category, item => item.price_cents);
+  renderBars(document.querySelector('#category-chart'), totals, 'Add item lines to confirmed receipts.', openUncategorized);
   const pending = items.filter(item => !item.category || item.category === 'Uncategorized');
-  categorizePurchases.hidden = !pending.length || !showButton;
+  categorizePurchases.hidden = !pending.length || totals.slice(0, 7).some(group => group.name === 'Uncategorized');
   categorizePurchases.textContent = `Categorize purchases (${pending.length})`;
   const list = document.querySelector('#uncategorized-list');
+  if (!pending.length) list.replaceChildren(label('All purchases in this period are categorized.'));
+  if (!refreshList || !pending.length) return;
+
   list.replaceChildren();
-  if (!pending.length) list.append(label('All purchases in this period are categorized.'));
   for (const item of pending) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'product-row';
+    const row = document.createElement('div'); row.className = 'uncategorized-row';
     const name = document.createElement('div');
     name.append(label(item.name), label([item.merchant, item.purchased_at].filter(Boolean).join(' · '), 'insight-item-date'));
-    row.append(name, label(money(item.price_cents), 'product-range'));
-    row.addEventListener('click', () => openInsightEdit('category', [item], ''));
+    const picker = document.createElement('select');
+    picker.setAttribute('aria-label', `Category for ${item.name}`);
+    picker.append(new Option('Choose category', ''));
+    for (const category of categories) {
+      if (category !== 'Uncategorized') picker.append(new Option(category));
+    }
+    picker.addEventListener('change', async () => {
+      if (!picker.value) return;
+      picker.disabled = true;
+      uncategorizedStatus.textContent = '';
+      try {
+        await saveInsightItems('category', [item], picker.value);
+        if (row.isConnected) {
+          const next = (row.nextElementSibling || row.previousElementSibling)?.querySelector('select:not(:disabled)');
+          row.remove();
+          if (uncategorizedDialog.open && !list.contains(document.activeElement)) {
+            (next || document.querySelector('#close-uncategorized')).focus({preventScroll: true});
+          }
+        }
+        renderInsightCategories(false);
+        if (document.querySelector('#spending-group').value === 'category') renderSpendingChart();
+        uncategorizedStatus.textContent = `${item.name} moved to ${picker.value}.`;
+      } catch (error) {
+        picker.value = '';
+        picker.disabled = false;
+        uncategorizedStatus.textContent = error.message;
+      }
+    });
+    row.append(name, label(money(item.price_cents), 'product-range'), picker);
     list.append(row);
   }
+}
+
+function renameRepeatPurchase(button, group) {
+  if (document.querySelector('.product-rename')) return;
+  const form = document.createElement('form'); form.className = 'product-rename';
+  const input = document.createElement('input');
+  input.value = group.name;
+  input.maxLength = 200;
+  input.required = true;
+  input.setAttribute('aria-label', `New name for ${group.name}`);
+  const save = document.createElement('button');
+  save.className = 'secondary-button'; save.type = 'submit'; save.textContent = 'Save';
+  const cancelButton = document.createElement('button');
+  cancelButton.className = 'plain-link'; cancelButton.type = 'button'; cancelButton.textContent = 'Cancel';
+  const message = label('', 'fine-print'); message.setAttribute('role', 'status');
+  form.append(input, save, cancelButton, message);
+  button.replaceWith(form);
+  input.select();
+  function cancel() {
+    form.replaceWith(button);
+    button.focus({preventScroll: true});
+  }
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !save.disabled) {
+      event.preventDefault();
+      cancel();
+    }
+  });
+  cancelButton.addEventListener('click', cancel);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const value = input.value.trim();
+    if (save.disabled || !value) return;
+    if (value === group.name) { cancel(); return; }
+    save.disabled = true;
+    cancelButton.disabled = true;
+    input.readOnly = true;
+    message.textContent = '';
+    try {
+      await saveInsightItems('name', group.observations, value);
+      renderProductList();
+      const name = [...document.querySelectorAll('.product-name')].find(button => button.textContent === value);
+      (name || document.querySelector('#product-search')).focus({preventScroll: true});
+    } catch (error) {
+      message.textContent = error.message;
+      save.disabled = false;
+      cancelButton.disabled = false;
+      input.readOnly = false;
+      input.focus();
+    }
+  });
 }
 
 function renderProductList() {
@@ -283,7 +333,7 @@ function renderProductList() {
     const info = document.createElement('div'); info.className = 'repeat-purchase-info';
     const name = document.createElement('button'); name.className = 'product-name'; name.type = 'button';
     name.textContent = group.name; name.setAttribute('aria-label', `Rename ${group.name}`);
-    name.addEventListener('click', () => openInsightEdit('name', group.observations, group.name));
+    name.addEventListener('click', () => renameRepeatPurchase(name, group));
     const detail = label(`${group.observations.length} purchases · ${unitDescription(group.unit)}`, 'insight-item-date');
     info.append(name, detail);
     const prices = group.observations.map(item => item.unit_cents);
@@ -413,7 +463,11 @@ function renderSpendingChart() {
   }
   slider.addEventListener('input', inspect);
   inspect();
-  target.append(svg, scale, inspection, summary, legend);
+  const layout = document.createElement('div'); layout.className = 'spending-layout';
+  const plot = document.createElement('div'); plot.className = 'spending-plot';
+  plot.append(svg, scale, inspection, summary);
+  layout.append(plot, legend);
+  target.append(layout);
 }
 
 document.querySelector('#spending-group').addEventListener('change', renderSpendingChart);
@@ -431,10 +485,8 @@ async function loadInsights() {
       metric('Saved items', String(categorized.length), 'Across selected receipts'),
       metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size), 'Based on saved store names'),
     );
-    const categoryTotals = totalsBy(categorized, item => item.category, item => item.price_cents);
-    renderBars(document.querySelector('#category-chart'), categoryTotals, 'Add item lines to confirmed receipts.', openUncategorized);
+    renderInsightCategories();
     renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
-    renderUncategorized(categorized, !categoryTotals.slice(0, 7).some(group => group.name === 'Uncategorized'));
     renderSpendingChart();
     renderProductList();
   } catch (error) { document.querySelector('#insight-metrics').textContent = error.message; }
