@@ -51,6 +51,10 @@ SPLIT_SUMMARY = re.compile(
 )
 
 
+# Bump when parser output changes so stored initial results remain identifiable.
+PARSER_VERSION = "1"
+
+
 def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     """Suggest receipt fields from OCR without asserting purchase facts.
 

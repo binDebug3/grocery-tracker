@@ -17,6 +17,7 @@
         <button class="nav-link" data-view="receipts">▣ <span>Receipts</span></button>
         <button class="nav-link" data-view="insights">▥ <span>Insights</span></button>
         <button class="nav-link" data-view="rules">◇ <span>Rules</span></button>
+        <button class="nav-link" data-view="settings">⚙ <span>Settings</span></button>
       </nav>
     </aside>
     <main>
@@ -24,27 +25,16 @@
         <div><h1 id="page-title">Home</h1></div>
         <button class="upload-button" id="open-upload" hidden>＋ Add receipt</button>
       </header>
+      <button type="button" class="text-button" id="back-view" hidden>← Back</button>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
       <section id="home-view" class="view">
+        <div id="tracker-onboarding">
         <section class="toolbar tracker-toolbar" aria-label="Trackers">
           <label><span>Tracker</span><select id="tracker-select" aria-label="Tracker" disabled></select></label>
           <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
-          <button type="button" class="secondary-button" id="tracker-manage" hidden>Manage tracker</button>
         </section>
         <p id="tracker-message" role="status"></p>
-        <section id="tracker-settings" class="surface" hidden>
-          <form id="tracker-rename">
-            <label>Tracker name <input name="name" maxlength="100" required></label>
-            <button class="secondary-button">Rename</button>
-          </form>
-          <form id="tracker-invite">
-            <label>Recipient email <input name="email" type="email" required></label>
-            <button class="secondary-button">Create invite link</button>
-          </form>
-          <label id="tracker-link" hidden>Invite link <input readonly></label>
-          <h2>Members</h2><ul id="tracker-members"></ul>
-          <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
-        </section>
+        </div>
         <button class="hero-action home-capture" id="home-add-receipt" disabled>＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
@@ -66,6 +56,7 @@
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>
             <details id="location-details" class="location-details"><summary>Store location <span id="location-summary"></span></summary><div class="field-grid"><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label></div></details>
             <div class="items-head"><div><h3>Purchased items <span id="item-count"></span></h3><small id="confidence-summary">OCR text scores appear beside each item</small></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
+            <button type="button" class="secondary-button" id="reorder-items" aria-pressed="false">Reorder items</button>
             <div class="item-columns" aria-hidden="true">
               <span>#</span><span>Item</span><span>Price</span><span>Qty</span><span>Unit</span><span>Category</span><span></span>
             </div>
@@ -78,32 +69,76 @@
         </div>
       </section>
       <section id="insights-view" class="view" hidden>
+        <div id="insights-trackers"></div>
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
         <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div><button type="button" id="categorize-purchases" class="plain-link" hidden></button></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
         <section class="surface spending-section" aria-labelledby="spending-title">
           <div class="section-head">
             <h2 id="spending-title">Spending over time</h2>
-            <label>Group by<select id="spending-group"><option value="store">Store</option><option value="category">Category</option></select></label>
+            <label>Group by<select id="spending-group"><option value="category" selected>Category</option><option value="store">Store</option></select></label>
           </div>
           <p id="spending-note" class="fine-print"></p>
           <div id="spending-chart"></div>
         </section>
-        <section class="surface product-section"><div class="section-head"><div><div class="eyebrow">PRICE HISTORY</div><h2>Repeat purchases</h2></div><span id="product-count"></span></div><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><div id="product-list"></div></section>
+        <section class="surface product-section"><div class="section-head"><div><div class="eyebrow">PRICE HISTORY</div><h2>Repeat purchases</h2></div><button type="button" class="secondary-button" id="open-merge" hidden>Merge items</button><span id="product-count"></span></div><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><div id="product-list"></div></section>
       </section>
       <section id="product-view" class="view" hidden>
-        <button class="text-button" id="back-to-insights">← Insights</button>
         <div class="review-heading"><div><div class="eyebrow">ITEM PRICE HISTORY</div><h2 id="product-title">Item</h2></div><span id="product-unit" class="status"></span></div>
         <div class="metric-grid" id="product-metrics"></div>
         <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">OVER TIME</div><h2>Price per unit</h2></div></div><div id="price-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SAME ITEM</div><h2>Stores</h2></div></div><div id="product-stores"></div></section></div>
         <section class="surface product-section"><div class="section-head"><h2>Purchases</h2><span id="product-purchase-count"></span></div><div id="product-purchases"></div></section>
       </section>
       <section id="rules-view" class="view" hidden>
-        <div class="rules-layout"><form id="rule-form" class="rule-form"><h2>Create a rule</h2><label>Store (optional)<input name="merchant" autocomplete="off" placeholder="Any store"><span class="suggestion-list" data-suggest="merchant"></span></label><label>Printed text or code<input name="match_text" autocomplete="off" required placeholder="e.g. APPLES HONEYCRISP"><span class="suggestion-list" data-suggest="match_text"></span></label><label>Readable name<input name="name" autocomplete="off" required placeholder="Honeycrisp apples"><span class="suggestion-list" data-suggest="name"></span></label><label>Category<select name="category" required><option>Fruit</option><option>Vegetables</option><option>Meat</option><option>Dairy</option><option>Grains</option><option>Snacks & sweets</option><option>Beverages</option><option>Pantry</option><option>Frozen food</option><option>Household</option><option>Other</option></select></label><button class="primary-button" type="submit">Save rule</button><span id="rule-message" role="status"></span></form><div><div class="section-head"><h2>Saved rules</h2><span id="rule-count">0 rules</span></div><div id="rule-list" class="rule-list"></div></div></div>
+        <div class="rules-layout"><form id="rule-form" class="rule-form"><h2>Create a rule</h2><label>Store (optional)<input name="merchant" autocomplete="off" placeholder="Any store"><span class="suggestion-list" data-suggest="merchant"></span></label><label>Printed text or code<input name="match_text" autocomplete="off" required placeholder="e.g. APPLES HONEYCRISP"><span class="suggestion-list" data-suggest="match_text"></span></label><label>Readable name<input name="name" autocomplete="off" required placeholder="Honeycrisp apples"><span class="suggestion-list" data-suggest="name"></span></label><label>Category<select name="category" required><option>Fruit</option><option>Vegetables</option><option>Meat</option><option>Dairy</option><option>Grains</option><option>Snacks & sweets</option><option>Beverages</option><option>Pantry</option><option>Frozen food</option><option>Household</option><option>Other</option></select></label><button class="primary-button" type="submit">Save rule</button><span id="rule-message" role="status"></span></form><div><div class="section-head"><h2>Saved rules</h2><span id="rule-count">0 rules</span></div><div id="rule-list" class="rule-list"></div>
+          <h2>Remembered names</h2><div id="learned-names"></div>
+          <h2>Remembered categories</h2><div id="learned-categories"></div></div></div>
+      </section>
+      <section id="settings-view" class="view" hidden>
+        <section class="surface settings-appearance">
+          <h2>Appearance</h2>
+          <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        </section>
+        <section id="category-settings" class="surface" hidden>
+          <h2>Categories</h2>
+          <p class="fine-print">Removing a category hides it from new purchases. Past purchases keep their category.</p>
+          <p id="category-settings-message" role="status"></p>
+          <ul id="category-settings-list"></ul>
+          <details id="archived-category-settings" hidden>
+            <summary>Removed categories</summary>
+            <ul id="archived-category-list"></ul>
+          </details>
+        </section>
+        <section id="tracker-settings" class="surface" hidden>
+          <h2>Tracker access</h2>
+          <p id="tracker-access-message" role="status"></p>
+          <form id="tracker-rename">
+            <label>Tracker name <input name="name" maxlength="100" required></label>
+            <button class="secondary-button">Rename</button>
+          </form>
+          <form id="tracker-invite">
+            <label>Recipient email <input name="email" type="email" required></label>
+            <button class="secondary-button">Create invite link</button>
+          </form>
+          <label id="tracker-link" hidden>Invite link <input readonly></label>
+          <h2>Members</h2><ul id="tracker-members"></ul>
+          <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
+        </section>
       </section>
     </main>
   </div>
-  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
+  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings">⚙<span>Settings</span></button></nav>
+  <dialog id="merge-items" aria-labelledby="merge-title">
+    <form>
+      <h2 id="merge-title">Merge items</h2>
+      <label>Item to rename<select name="source" required></select></label>
+      <label>Keep this name<select name="destination" required></select></label>
+      <p>Updates past purchases and remembers both items for future receipts.</p>
+      <p id="merge-message" role="status"></p>
+      <button type="submit" class="primary-button">Merge</button>
+      <button type="button" class="secondary-button" id="cancel-merge">Cancel</button>
+    </form>
+  </dialog>
   <dialog id="uncategorized-purchases" aria-labelledby="uncategorized-title">
     <div class="uncategorized-dialog-content">
       <div class="dialog-head"><h2 id="uncategorized-title">Uncategorized purchases</h2><button type="button" class="close-button" id="close-uncategorized" aria-label="Close">×</button></div>

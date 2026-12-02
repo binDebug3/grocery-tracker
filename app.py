@@ -11,6 +11,7 @@ import os
 import socket
 import sqlite3
 import uuid
+from collections.abc import Callable
 from contextlib import closing
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -254,6 +255,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
             connection.execute(
                 "UPDATE trackers SET name = ? WHERE id = ?", (name, tracker_id)
             )
+        elif action in {"archive-category", "restore-category"}:
+            store.set_category_archived(
+                connection,
+                tracker_id,
+                str(payload.get("name", "")).strip(),
+                action == "archive-category",
+            )
         elif action == "invite":
             email = str(payload.get("email", "")).strip().casefold()
             if "@" not in email or len(email) > 254:
@@ -330,11 +338,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 tracker_id = self.tracker_access(connection, path)
                 if tracker_id is None:
                     return
-                collections = {
+                collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
                     "/api/receipts": store.list_receipts,
                     "/api/insights": store.list_insight_purchases,
                     "/api/rules": store.list_rules,
+                    "/api/learned-rules": store.list_learned_rules,
                     "/api/categories": store.list_categories,
+                    "/api/archived-categories": store.list_archived_categories,
                     "/api/rule-suggestions": store.list_rule_suggestions,
                 }
                 if path in collections:

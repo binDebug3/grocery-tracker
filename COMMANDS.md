@@ -45,3 +45,19 @@ The start command replaces the current grocery container and adds three internal
    new version has accepted writes, first take a second recovery snapshot and
    reconcile those writes before restoring the old version. The old application
    treats the database as shared, so it must run against the pre-migration copy.
+
+## Verify the usability and parser comparison update
+
+Back up `grocery_data` before deploying the additive schema update through Git.
+After startup, use a test receipt in a separate tracker. Confirm that moving a
+row survives save and reopening, Back returns to the originating view, and
+the Insights chart opens by Category with its legend below on an iPhone.
+Check theme persistence, category removal and restoration, and tracker
+members in Settings. Merge two same-unit items in Insights and verify their
+printed-name and code rules appear in Rules. Check that a second receipt with
+the same printed label and a changed code receives the saved name.
+
+Using a read-only copy of `grocery.sqlite`, verify a newly parsed and confirmed
+receipt has `parser_version`, `initial_parse_json`, and `final_review_json` in
+`receipt_parse_comparisons`. Retain the backup and comparison table when
+rolling back the app revision.

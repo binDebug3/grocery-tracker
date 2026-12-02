@@ -7,8 +7,11 @@ const views = {
   insights: document.querySelector('#insights-view'),
   product: document.querySelector('#product-view'),
   rules: document.querySelector('#rules-view'),
+  settings: document.querySelector('#settings-view'),
 };
 let categories = ['Fruit', 'Vegetables', 'Meat', 'Dairy', 'Grains', 'Snacks & sweets', 'Beverages', 'Pantry', 'Frozen food', 'Household', 'Other', 'Uncategorized'];
+
+let archivedCategories = [];
 
 function ensureCategory(name) {
   if (categories.some(category => category.toLowerCase() === name.toLowerCase())) return categories.find(category => category.toLowerCase() === name.toLowerCase());
@@ -21,7 +24,13 @@ function ensureCategory(name) {
 }
 
 async function loadCategories() {
-  for (const name of await request('/api/categories')) ensureCategory(name);
+  [categories, archivedCategories] = await Promise.all([
+    request('/api/categories'), request('/api/archived-categories'),
+  ]);
+  const select = document.querySelector('#rule-form [name="category"]');
+  const current = select.value;
+  select.replaceChildren(...categories.map(name => new Option(name, name)));
+  if (categories.includes(current)) select.value = current;
 }
 let currentReceipt = null;
 let reviewPollTimer = null;
@@ -36,20 +45,35 @@ const catalogRequests = new Set();
 const selectedPhotos = {receipt: null, groceries: null};
 const selectedPhotoUrls = {receipt: null, groceries: null};
 
-function showView(name) {
+let currentPage = null;
+let receiptOpenVersion = 0;
+const backView = document.querySelector('#back-view');
+
+function showView(name, item = null, fromHistory = false) {
   if (!activeTracker) return;
+  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item)) {
+    const page = {name, item, hasPrevious: !!currentPage};
+    if (currentPage) history.pushState(page, '');
+    else history.replaceState(page, '');
+    currentPage = page;
+  }
+  backView.hidden = !currentPage?.hasPrevious;
+  if (name !== 'review') receiptOpenVersion += 1;
   if (name !== 'review' && !views.review.hidden && reviewFormDirty) saveDraft(true);
   if (name !== 'review') clearTimeout(reviewPollTimer);
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
-  const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules'};
+  const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules', settings: 'Settings'};
   document.querySelector('#page-title').textContent = titles[name];
-  document.querySelector('#open-upload').hidden = name === 'home';
+  const upload = document.querySelector('#open-upload');
+  upload.hidden = name === 'home';
+  upload.textContent = name === 'review' ? '＋ New receipt' : '＋ Add receipt';
   const selected = name === 'review' ? 'receipts' : name === 'product' ? 'insights' : name;
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === selected));
   if (name === 'home') loadHome();
   if (name === 'receipts') loadReceipts();
   if (name === 'insights') loadInsights();
   if (name === 'rules') loadRules();
+  if (name === 'settings') loadSettings();
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
@@ -271,6 +295,13 @@ function renderInsightCategories(refreshList = true) {
   }
 }
 
+function allProductItems(group) {
+  return itemRows(purchases).filter(item =>
+    item.name.trim().toLowerCase() === group.name.toLowerCase() &&
+    (item.unit || 'each').trim().toLowerCase() === group.unit
+  );
+}
+
 function renameRepeatPurchase(button, group) {
   if (document.querySelector('.product-rename')) return;
   const form = document.createElement('form'); form.className = 'product-rename';
@@ -308,7 +339,7 @@ function renameRepeatPurchase(button, group) {
     input.readOnly = true;
     message.textContent = '';
     try {
-      await saveInsightItems('name', group.observations, value);
+      await saveInsightItems('name', allProductItems(group), value);
       renderProductList();
       const name = [...document.querySelectorAll('.product-name')].find(button => button.textContent === value);
       (name || document.querySelector('#product-search')).focus({preventScroll: true});
@@ -322,8 +353,54 @@ function renameRepeatPurchase(button, group) {
   });
 }
 
+const mergeDialog = document.querySelector('#merge-items');
+const mergeForm = mergeDialog.querySelector('form');
+const mergeSource = mergeForm.elements.source;
+const mergeDestination = mergeForm.elements.destination;
+const mergeMessage = document.querySelector('#merge-message');
+let mergeGroups = [];
+
+function mergeOptions(select, groups) {
+  select.replaceChildren(new Option('Choose an item', ''));
+  for (const group of groups) select.add(new Option(`${group.name} · ${unitDescription(group.unit)}`, group.key));
+}
+
+document.querySelector('#open-merge').addEventListener('click', () => {
+  mergeGroups = productGroups(purchases);
+  const units = mergeGroups.map(group => group.unit);
+  mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)));
+  mergeOptions(mergeDestination, []);
+  mergeMessage.textContent = '';
+  mergeDialog.showModal();
+});
+document.querySelector('#cancel-merge').addEventListener('click', () => mergeDialog.close());
+mergeSource.addEventListener('change', () => {
+  const source = mergeGroups.find(group => group.key === mergeSource.value);
+  mergeOptions(mergeDestination, mergeGroups.filter(group => group.unit === source?.unit && group.key !== source.key));
+});
+mergeForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const source = mergeGroups.find(group => group.key === mergeSource.value);
+  const destination = mergeGroups.find(group => group.key === mergeDestination.value);
+  if (!source || !destination || source.key === destination.key || source.unit !== destination.unit) return;
+  const button = mergeForm.querySelector('[type="submit"]');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await saveInsightItems('name', [...allProductItems(source), ...allProductItems(destination)], destination.name);
+    mergeDialog.close();
+    renderProductList();
+  } catch (error) {
+    mergeMessage.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
+  const units = productGroups(purchases).map(group => group.unit);
+  document.querySelector('#open-merge').hidden = new Set(units).size === units.length;
   const filtered = productGroups(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
     .filter(group => group.observations.length >= 2 && group.name.toLowerCase().includes(document.querySelector('#product-search').value.trim().toLowerCase()));
   document.querySelector('#product-count').textContent = `${filtered.length} items`;
@@ -509,10 +586,10 @@ function drawPriceChart(target, observations) {
   const labels = document.createElement('div'); labels.className = 'chart-labels'; labels.append(label(`${dated[0].purchased_at} · ${money(values[0])}`)); labels.append(label(`${dated.at(-1).purchased_at} · ${money(values.at(-1))}`)); target.append(labels);
 }
 
-function openProduct(key) {
+function openProduct(key, fromHistory = false) {
   const selected = purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value));
   const group = productGroups(selected).find(product => product.key === key);
-  if (!group) return;
+  if (!group) { if (fromHistory) showView('insights', null, true); return; }
   document.querySelector('#product-title').textContent = group.name;
   document.querySelector('#product-unit').textContent = unitDescription(group.unit);
   const observations = group.observations;
@@ -533,7 +610,7 @@ function openProduct(key) {
   const history = document.querySelector('#product-purchases'); history.replaceChildren();
   document.querySelector('#product-purchase-count').textContent = `${observations.length} entries`;
   [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(item.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
-  showView('product');
+  showView('product', key, fromHistory);
 }
 
 function itemField(name, value, fieldClass, type = 'text') {
@@ -553,6 +630,25 @@ function setCatalogCandidate(editor, item) {
 
 function addItem(item = {}, placement = 'bottom') {
   const editor = document.createElement('div'); editor.className = 'item-editor';
+  const reorder = document.createElement('div');
+  reorder.className = 'item-reorder';
+  for (const [direction, offset] of [['up', -1], ['down', 1]]) {
+    const move = document.createElement('button');
+    move.type = 'button';
+    move.className = 'secondary-button';
+    move.textContent = `Move ${direction}`;
+    move.addEventListener('click', () => {
+      const neighbor = offset < 0 ? editor.previousElementSibling : editor.nextElementSibling;
+      if (!neighbor) return;
+      if (offset < 0) neighbor.before(editor);
+      else neighbor.after(editor);
+      reviewFormDirty = true;
+      updateItems();
+      queueDraftSave();
+      (move.disabled ? reorder.querySelector('button:not(:disabled)') : move)?.focus();
+    });
+    reorder.append(move);
+  }
   if (item.name && item.price_cents == null) editor.classList.add('needs-price');
   const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
   if (item.ocr_confidence != null) {
@@ -568,14 +664,22 @@ function addItem(item = {}, placement = 'bottom') {
   meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
   meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
   const category = document.createElement('div'); category.className = 'item-category';
-  const select = document.createElement('select'); select.setAttribute('aria-label', 'Category'); for (const value of categories) { const option = document.createElement('option'); option.textContent = value; select.append(option); } select.value = item.category || 'Uncategorized'; category.append(select);
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', 'Category');
+  for (const value of categories) select.add(new Option(value, value));
+  const savedCategory = item.category || 'Uncategorized';
+  if (!categories.includes(savedCategory)) select.add(new Option(savedCategory, savedCategory));
+  select.value = savedCategory;
+  category.append(select);
   const newOption = document.createElement('option'); newOption.value = '__new__'; newOption.textContent = '＋ New category'; select.append(newOption);
   const newCategory = document.createElement('input'); newCategory.type = 'text'; newCategory.maxLength = 80; newCategory.setAttribute('aria-label', 'New category name'); newCategory.hidden = true; category.append(newCategory);
   select.addEventListener('change', () => { if (select.value === '__new__') { newCategory.hidden = false; newCategory.focus(); } });
   function finishCategory() {
     if (newCategory.hidden) return;
     const name = newCategory.value.trim(); newCategory.hidden = true; newCategory.value = '';
-    select.value = name ? ensureCategory(name) : 'Uncategorized';
+    const retired = archivedCategories.some(category => category.toLowerCase() === name.toLowerCase());
+    select.value = name && !retired ? ensureCategory(name) : 'Uncategorized';
+    if (retired) document.querySelector('#save-message').textContent = 'Restore this category in Settings before using it again.';
     reviewFormDirty = true; updateConfirmButton();
   }
   newCategory.addEventListener('blur', finishCategory);
@@ -591,7 +695,7 @@ function addItem(item = {}, placement = 'bottom') {
   const nameInput = editor.querySelector('.item-name input');
   const candidateButton = document.createElement('button'); candidateButton.type = 'button'; candidateButton.className = 'catalog-candidate';
   candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
-  editor.append(candidateButton); setCatalogCandidate(editor, item);
+  editor.append(candidateButton, reorder); setCatalogCandidate(editor, item);
   nameInput.addEventListener('input', () => {
     editor.classList.toggle('needs-price', !!nameInput.value.trim() && !price.querySelector('input').value);
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
@@ -611,7 +715,15 @@ function addItem(item = {}, placement = 'bottom') {
 function updateItems() {
   const editors = [...document.querySelectorAll('.item-editor')];
   document.querySelector('#item-count').textContent = `(${editors.length})`;
-  editors.forEach((editor, index) => { editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`; });
+  document.querySelector('#reorder-items').hidden = editors.length < 2;
+  editors.forEach((editor, index) => {
+    editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`;
+    const [up, down] = editor.querySelectorAll('.item-reorder button');
+    up.disabled = index === 0;
+    down.disabled = index === editors.length - 1;
+    up.setAttribute('aria-label', `Move item ${index + 1} up`);
+    down.setAttribute('aria-label', `Move item ${index + 1} down`);
+  });
   updateConfidenceSummary();
   updateReceiptCheck();
   updateConfirmButton();
@@ -843,13 +955,15 @@ async function pollReceipt(id) {
   }
 }
 
-async function openReceipt(id) {
+async function openReceipt(id, fromHistory = false) {
+  const version = ++receiptOpenVersion;
   try {
     if (currentReceipt && currentReceipt.id !== id && reviewFormDirty) await saveDraft();
     clearTimeout(reviewPollTimer);
     await loadCategories();
-    currentReceipt = await request(`/api/receipts/${id}`);
-    const receipt = currentReceipt;
+    const receipt = await request(`/api/receipts/${id}`);
+    if (version !== receiptOpenVersion) return;
+    currentReceipt = receipt;
     manualReview = false;
     const form = document.querySelector('#review-form');
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
@@ -872,7 +986,7 @@ async function openReceipt(id) {
     document.querySelector('#trash-receipt').hidden = !!receipt.deleted_at;
     document.querySelector('#restore-receipt').hidden = !receipt.deleted_at;
     if (!restored) document.querySelector('#draft-status').textContent = '';
-    document.querySelector('#save-message').textContent = receipt.deleted_at ? 'This receipt is in Trash. Restore it to edit.' : receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review');
+    document.querySelector('#save-message').textContent = receipt.deleted_at ? 'This receipt is in Trash. Restore it to edit.' : receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review', id, fromHistory);
     startCatalogLookup(receipt);
     if (['uploaded', 'processing'].includes(receipt.status) || (receipt.status === 'needs_review' && (receipt.catalog_status === 'processing' || catalogRequests.has(id)))) reviewPollTimer = setTimeout(() => pollReceipt(id), 3000);
   } catch (error) { alert(error.message); }
@@ -881,7 +995,27 @@ async function openReceipt(id) {
 async function loadRules() {
   const list = document.querySelector('#rule-list'); list.replaceChildren();
   try {
-    const [rules, suggestions] = await Promise.all([request('/api/rules'), request('/api/rule-suggestions')]);
+    const [rules, suggestions, learned] = await Promise.all([
+      request('/api/rules'), request('/api/rule-suggestions'), request('/api/learned-rules'),
+      loadCategories(),
+    ]);
+    for (const [field, id] of [['name', 'learned-names'], ['category', 'learned-categories']]) {
+      const section = document.querySelector(`#${id}`);
+      section.replaceChildren();
+      for (const rule of learned[field]) {
+        const row = document.createElement('div'); row.className = 'rule-card';
+        const [kind, ...text] = rule.item_key.split(':');
+        const details = document.createElement('div');
+        const match = document.createElement('strong');
+        match.textContent = `${text.join(':')} → ${rule.value}`;
+        const store = document.createElement('small');
+        store.textContent = rule.merchant || 'Any store';
+        details.append(match, store);
+        row.append(details, label(kind === 'code' ? 'Item code' : 'Printed name', 'status'));
+        section.append(row);
+      }
+      if (!learned[field].length) section.append(label('No remembered rules yet.', 'fine-print'));
+    }
     ruleSuggestions = suggestions;
     document.querySelector('#rule-count').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
     if (!rules.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Your saved rules will appear here.'; list.append(empty); return; }
@@ -913,7 +1047,15 @@ function readFile(file) {
 }
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
-document.querySelector('#back-to-insights').addEventListener('click', () => showView('insights'));
+backView.addEventListener('click', () => history.back());
+window.addEventListener('popstate', event => {
+  if (!activeTracker || !views[event.state?.name]) return;
+  currentPage = event.state;
+  const {name, item} = currentPage;
+  if (name === 'review') openReceipt(item, true);
+  else if (name === 'product') openProduct(item, true);
+  else showView(name, null, true);
+});
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
 document.querySelector('#receipt-status-filter').addEventListener('change', renderReceipts);
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
@@ -925,6 +1067,12 @@ function addReviewItem(placement) {
   editor.scrollIntoView({block: 'center', behavior: 'smooth'});
   editor.querySelector('.item-name input').focus({preventScroll: true});
 }
+document.querySelector('#reorder-items').addEventListener('click', event => {
+  const button = event.currentTarget;
+  const enabled = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = enabled ? 'Done reordering' : 'Reorder items';
+});
 document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
 document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
 document.querySelector('#manual-review').addEventListener('click', () => {
@@ -1077,7 +1225,7 @@ for (const field of ['merchant', 'match_text', 'name']) {
 
 const trackerSelect = document.querySelector('#tracker-select');
 const trackerMessage = document.querySelector('#tracker-message');
-const trackerManage = document.querySelector('#tracker-manage');
+const trackerAccessMessage = document.querySelector('#tracker-access-message');
 const trackerSettings = document.querySelector('#tracker-settings');
 const trackerLink = document.querySelector('#tracker-link');
 
@@ -1087,11 +1235,11 @@ function trackerAction(action, payload) {
   });
 }
 
-function visitTracker(id) {
+function visitTracker(id, view = 'insights') {
   if (reviewFormDirty) saveDraft(true);
   const url = new URL(location.href);
   url.searchParams.set('tracker', id);
-  url.hash = '';
+  url.hash = view;
   location.assign(url);
 }
 
@@ -1116,7 +1264,7 @@ async function loadTrackerAccess() {
             await trackerAction(action, {id: entry.id || entry.user_id});
             trackerLink.hidden = true;
             await loadTrackerAccess();
-          } catch (error) { trackerMessage.textContent = error.message; }
+          } catch (error) { trackerAccessMessage.textContent = error.message; }
         });
         item.append(button);
       }
@@ -1136,19 +1284,62 @@ document.querySelector('#tracker-create').addEventListener('click', async () => 
     visitTracker(tracker.id);
   } catch (error) { trackerMessage.textContent = error.message; }
 });
-trackerManage.addEventListener('click', async () => {
-  trackerSettings.hidden = !trackerSettings.hidden;
+async function loadCategorySettings() {
+  await loadCategories();
+  const message = document.querySelector('#category-settings-message');
+  document.querySelector('#archived-category-settings').hidden = !archivedCategories.length;
+  for (const [id, names, archived] of [
+    ['category-settings-list', categories.filter(name => name !== 'Uncategorized'), false],
+    ['archived-category-list', archivedCategories, true],
+  ]) {
+    const list = document.querySelector(`#${id}`);
+    list.replaceChildren();
+    for (const name of names) {
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary-button';
+      button.textContent = archived ? 'Restore' : 'Remove';
+      button.setAttribute('aria-label', `${button.textContent} ${name}`);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        message.textContent = '';
+        try {
+          await trackerAction(archived ? 'restore-category' : 'archive-category', {name});
+          await loadCategorySettings();
+          message.textContent = archived ? `${name} restored.` : `${name} removed from new choices.`;
+        } catch (error) {
+          message.textContent = error.message;
+          button.disabled = false;
+        }
+      });
+      row.append(label(name), button);
+      list.append(row);
+    }
+  }
+}
+
+async function loadSettings() {
+  trackerSettings.hidden = !['admin', 'owner'].includes(activeTracker.role);
+  const categorySettings = document.querySelector('#category-settings');
+  categorySettings.hidden = trackerSettings.hidden;
   if (trackerSettings.hidden) return;
+  loadCategorySettings().catch(error => {
+    document.querySelector('#category-settings-message').textContent = error.message;
+  });
   document.querySelector('#tracker-rename [name=name]').value = activeTracker.name;
   try { await loadTrackerAccess(); }
   catch (error) { trackerMessage.textContent = error.message; }
-});
+}
 document.querySelector('#tracker-rename').addEventListener('submit', async event => {
   event.preventDefault();
   try {
-    await trackerAction('rename', Object.fromEntries(new FormData(event.currentTarget)));
-    visitTracker(activeTracker.id);
-  } catch (error) { trackerMessage.textContent = error.message; }
+    const name = new FormData(event.currentTarget).get('name').trim();
+    await trackerAction('rename', {name});
+    activeTracker.name = name;
+    trackerSelect.selectedOptions[0].textContent = name;
+    trackerAccessMessage.textContent = 'Tracker name saved.';
+  } catch (error) { trackerAccessMessage.textContent = error.message; }
 });
 document.querySelector('#tracker-invite').addEventListener('submit', async event => {
   event.preventDefault();
@@ -1161,7 +1352,7 @@ document.querySelector('#tracker-invite').addEventListener('submit', async event
     link.select();
     form.reset();
     await loadTrackerAccess();
-  } catch (error) { trackerMessage.textContent = error.message; }
+  } catch (error) { trackerAccessMessage.textContent = error.message; }
 });
 
 async function startTrackers() {
@@ -1173,7 +1364,7 @@ async function startTrackers() {
       const tracker = await request('/api/trackers/accept', {
         method: 'POST', body: JSON.stringify({token: invite}),
       });
-      visitTracker(tracker.id);
+      visitTracker(tracker.id, 'home');
       return;
     } catch (error) { trackerMessage.textContent = error.message; }
   }
@@ -1192,8 +1383,26 @@ async function startTrackers() {
   document.querySelector('#home-add-receipt').disabled = false;
   trackerSelect.disabled = false;
   trackerSelect.value = activeTracker.id;
-  trackerManage.hidden = !['admin', 'owner'].includes(activeTracker.role);
-  showView('home');
+  document.querySelector('#insights-trackers').append(document.querySelector('#tracker-onboarding'));
+  showView(location.hash === '#insights' ? 'insights' : 'home');
 }
+
+const themeSelect = document.querySelector('#theme-select');
+
+function applyTheme(theme) {
+  themeSelect.value = theme;
+  document.documentElement.dataset.theme = theme;
+}
+
+try {
+  const savedTheme = localStorage.getItem('grocery-theme');
+  applyTheme(['light', 'dark'].includes(savedTheme) ? savedTheme : 'system');
+} catch (_) {
+  applyTheme('system');
+}
+themeSelect.addEventListener('change', () => {
+  applyTheme(themeSelect.value);
+  try { localStorage.setItem('grocery-theme', themeSelect.value); } catch (_) { /* Apply for this visit. */ }
+});
 
 startTrackers().catch(error => { trackerMessage.textContent = error.message; });

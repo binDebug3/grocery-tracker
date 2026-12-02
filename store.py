@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Any
 
 import catalog
-from receipt_parser import SMITHS_HEADER, parse_lines
+from receipt_parser import PARSER_VERSION, SMITHS_HEADER, parse_lines
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
@@ -129,6 +129,18 @@ def initialize_schema(
             item_key TEXT NOT NULL,
             name TEXT NOT NULL,
             PRIMARY KEY (merchant, item_key)
+        );
+        CREATE TABLE IF NOT EXISTS archived_categories (
+            tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            PRIMARY KEY (tracker_id, name)
+        );
+        CREATE TABLE IF NOT EXISTS receipt_parse_comparisons (
+            receipt_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE,
+            parser_version TEXT,
+            initial_parse_json TEXT,
+            final_review_json TEXT,
+            reviewed_at TEXT
         );
         CREATE TABLE IF NOT EXISTS receipt_enrichment (
             receipt_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE,
@@ -265,7 +277,33 @@ def save_ocr_result(
             error,
         ),
     )
+    if not error:
+        record_initial_parse(connection, receipt_id, parse_lines(lines))
     connection.commit()
+
+
+def record_initial_parse(
+    connection: sqlite3.Connection, receipt_id: str, parsed: dict[str, Any]
+) -> None:
+    """Store the first parser output before rules or human review enrich it.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Current OCR or review transaction.
+    receipt_id : str
+        Receipt whose parse was recorded.
+    parsed : dict[str, Any]
+        Unmodified parser output for the OCR attempt.
+    """
+    connection.execute(
+        "INSERT INTO receipt_parse_comparisons "
+        "(receipt_id, parser_version, initial_parse_json) VALUES (?, ?, ?) "
+        "ON CONFLICT(receipt_id) DO UPDATE SET parser_version=excluded.parser_version, "
+        "initial_parse_json=excluded.initial_parse_json "
+        "WHERE receipt_parse_comparisons.initial_parse_json IS NULL",
+        (receipt_id, PARSER_VERSION, json.dumps(parsed, ensure_ascii=False)),
+    )
 
 
 def save_image(data_dir: Path, encoded: str) -> str:
@@ -468,20 +506,22 @@ def update_insight_items(
             )
             if updated.rowcount != 1:
                 raise ValueError("A purchase item is unavailable. Refresh Insights.")
-            if field == "category":
-                item = connection.execute(
-                    "SELECT r.merchant, i.raw_name, i.item_code FROM items i "
-                    "JOIN receipts r ON r.id = i.receipt_id WHERE i.id = ?",
-                    (item_id,),
-                ).fetchone()
-                _remember_item_category(
-                    connection,
-                    tracker_id,
-                    item["merchant"],
-                    item["raw_name"],
-                    item["item_code"],
-                    value,
-                )
+            item = connection.execute(
+                "SELECT r.merchant, i.raw_name, i.item_code FROM items i "
+                "JOIN receipts r ON r.id = i.receipt_id WHERE i.id = ?",
+                (item_id,),
+            ).fetchone()
+            remember = (
+                _remember_item_name if field == "name" else _remember_item_category
+            )
+            remember(
+                connection,
+                tracker_id,
+                item["merchant"],
+                item["raw_name"],
+                item["item_code"],
+                value,
+            )
 
 
 def get_receipt(
@@ -543,6 +583,7 @@ def get_receipt(
     result["catalog_status"] = str(enrichment["status"]) if enrichment else None
     if result["ocr"] and result["ocr"]["status"] == "completed":
         suggestions = parse_lines(result["ocr"]["lines"])
+        archived = set(list_archived_categories(connection, result["tracker_id"]))
         for item in suggestions["items"]:
             merchant = suggestions["merchant"]
             remembered_name = name_for_item(
@@ -598,6 +639,8 @@ def get_receipt(
             )
             if remembered:
                 item["category"] = remembered
+            if item.get("category") in archived:
+                item["category"] = "Uncategorized"
         result["suggestions"] = suggestions
     return result
 
@@ -888,7 +931,66 @@ def list_categories(
             (tracker_id, tracker_id, tracker_id),
         )
     }
-    return sorted(defaults | saved, key=str.casefold)
+    archived = set(list_archived_categories(connection, tracker_id))
+    return sorted((defaults | saved) - archived, key=str.casefold)
+
+
+def list_archived_categories(
+    connection: sqlite3.Connection, tracker_id: str
+) -> list[str]:
+    """List category labels retired from new purchases.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Tracker whose retired choices are requested.
+
+    Returns
+    -------
+    list[str]
+        Archived labels in alphabetical order.
+    """
+    return [
+        str(row["name"])
+        for row in connection.execute(
+            "SELECT name FROM archived_categories WHERE tracker_id = ? "
+            "ORDER BY name COLLATE NOCASE",
+            (tracker_id,),
+        )
+    ]
+
+
+def set_category_archived(
+    connection: sqlite3.Connection, tracker_id: str, name: str, archived: bool
+) -> None:
+    """Change category availability without rewriting historical purchases.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Current tracker settings transaction.
+    tracker_id : str
+        Tracker whose choices are being edited.
+    name : str
+        Existing category label.
+    archived : bool
+        Whether to hide or restore the category.
+    """
+    if name == "Uncategorized" or not name:
+        raise ValueError("Select an editable category")
+    if archived:
+        if name not in list_categories(connection, tracker_id):
+            raise ValueError("Select an active category")
+        connection.execute(
+            "INSERT INTO archived_categories VALUES (?, ?)", (tracker_id, name)
+        )
+    else:
+        connection.execute(
+            "DELETE FROM archived_categories WHERE tracker_id = ? AND name = ?",
+            (tracker_id, name),
+        )
 
 
 def save_review(
@@ -972,6 +1074,54 @@ def save_review(
         receipt_id,
     )
     with connection:
+        if (
+            receipt["status"] != "confirmed"
+            and receipt["ocr"]
+            and receipt["ocr"]["status"] == "completed"
+        ):
+            record_initial_parse(
+                connection, receipt_id, parse_lines(receipt["ocr"]["lines"])
+            )
+        reviewed: dict[str, Any] = dict(
+            zip(
+                (
+                    "merchant",
+                    "purchased_at",
+                    "street",
+                    "city",
+                    "state",
+                    "zip_code",
+                    "tax_cents",
+                    "total_cents",
+                ),
+                fields[:-1],
+                strict=True,
+            )
+        )
+        reviewed["items"] = [
+            dict(
+                zip(
+                    (
+                        "raw_name",
+                        "item_code",
+                        "name",
+                        "category",
+                        "quantity",
+                        "unit",
+                        "price_cents",
+                    ),
+                    item,
+                    strict=True,
+                )
+            )
+            for item in clean_items
+        ]
+        connection.execute(
+            "INSERT INTO receipt_parse_comparisons (receipt_id, final_review_json, reviewed_at) "
+            "VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(receipt_id) DO UPDATE SET "
+            "final_review_json = excluded.final_review_json, reviewed_at = excluded.reviewed_at",
+            (receipt_id, json.dumps(reviewed, ensure_ascii=False)),
+        )
         connection.execute(
             "DELETE FROM review_drafts WHERE receipt_id = ?", (receipt_id,)
         )
@@ -991,20 +1141,80 @@ def save_review(
             )
             raw_name, item_code, _, category, _, _, _ = item
             if remembered_items[position]:
-                name_key = (
-                    f"code:{item_code}"
-                    if item_code
-                    else f"text:{raw_name.strip().casefold()}"
-                )
-                connection.execute(
-                    "INSERT INTO item_names VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET name=excluded.name",
-                    (tracker_id, merchant.strip().casefold(), name_key, item[2]),
+                _remember_item_name(
+                    connection, tracker_id, merchant, raw_name, item_code, item[2]
                 )
             _remember_item_category(
                 connection, tracker_id, merchant, raw_name, item_code, category
             )
     return True
+
+
+def _remember_item_name(
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    merchant: str,
+    raw_name: str,
+    item_code: str | None,
+    name: str,
+) -> None:
+    """Save the preferred name under both available printed identifiers.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Current purchase update transaction.
+    tracker_id : str
+        Tracker owning the purchase.
+    merchant : str
+        Saved store name.
+    raw_name : str
+        Printed item description used when the code changes.
+    item_code : str or None
+        Printed product code used when the description changes.
+    name : str
+        Preferred item name.
+    """
+    keys = []
+    if item_code:
+        keys.append(f"code:{item_code}")
+    if raw_name.strip():
+        keys.append(f"text:{raw_name.strip().casefold()}")
+    connection.executemany(
+        "INSERT INTO item_names VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET name=excluded.name",
+        [(tracker_id, merchant.strip().casefold(), key, name) for key in keys],
+    )
+
+
+def list_learned_rules(
+    connection: sqlite3.Connection, tracker_id: str
+) -> dict[str, list[dict[str, str]]]:
+    """Return the tracker’s remembered names and categories for the Rules page.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Tracker whose corrections are requested.
+
+    Returns
+    -------
+    dict[str, list[dict[str, str]]]
+        Names and categories mapped to their saved matching rules.
+    """
+    return {
+        field: [
+            dict(row)
+            for row in connection.execute(
+                f"SELECT merchant, item_key, {field} AS value FROM {table} "
+                "WHERE tracker_id = ? ORDER BY merchant, item_key",
+                (tracker_id,),
+            )
+        ]
+        for field, table in (("name", "item_names"), ("category", "item_categories"))
+    }
 
 
 def _remember_item_category(
