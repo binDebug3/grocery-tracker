@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import catalog
-from receipt_parser import parse_lines
+from receipt_parser import SMITHS_HEADER, parse_lines
 
 DEFAULT_TRACKER = "legacy"
 SCHEMA_VERSION = 1
@@ -420,13 +420,68 @@ def list_insight_purchases(
         row["items"] = [
             dict(item)
             for item in connection.execute(
-                "SELECT raw_name, name, category, quantity, unit, price_cents "
+                "SELECT id, raw_name, name, category, quantity, unit, price_cents "
                 "FROM items WHERE receipt_id = ? ORDER BY position",
                 (row["id"],),
             )
         ]
         result.append(row)
     return result
+
+
+def update_insight_items(
+    connection: sqlite3.Connection, tracker_id: str, payload: dict[str, Any]
+) -> None:
+    """Update a single field on selected confirmed items atomically.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker containing the purchases.
+    payload : dict[str, Any]
+        Selected item IDs and a replacement name or category.
+    """
+    ids = payload.get("item_ids")
+    fields = {"name": 200, "category": 80}
+    field = payload.get("field")
+    value = payload.get("value")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(item_id, str) and item_id for item_id in ids)
+        or not isinstance(field, str)
+        or field not in fields
+        or not isinstance(value, str)
+        or not 0 < len(value.strip()) <= fields[field]
+    ):
+        raise ValueError("Select purchase items and enter a valid name or category")
+    value = value.strip()
+    with connection:
+        for item_id in dict.fromkeys(ids):
+            updated = connection.execute(
+                f"UPDATE items SET {field} = ? WHERE id = ? "
+                "AND receipt_id IN (SELECT id FROM receipts WHERE tracker_id = ? "
+                "AND status = 'confirmed' AND deleted_at IS NULL)",
+                (value, item_id, tracker_id),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("A purchase item is unavailable. Refresh Insights.")
+            if field == "category":
+                item = connection.execute(
+                    "SELECT r.merchant, i.raw_name, i.item_code FROM items i "
+                    "JOIN receipts r ON r.id = i.receipt_id WHERE i.id = ?",
+                    (item_id,),
+                ).fetchone()
+                _remember_item_category(
+                    connection,
+                    tracker_id,
+                    item["merchant"],
+                    item["raw_name"],
+                    item["item_code"],
+                    value,
+                )
 
 
 def get_receipt(
@@ -730,7 +785,7 @@ def category_for_item(
     Returns
     -------
     str | None
-        Remembered category, or None when no exact match exists.
+        Remembered category or an unambiguous match from confirmed purchases.
     """
     keys = []
     if item_code:
@@ -745,7 +800,50 @@ def category_for_item(
         ).fetchone()
         if row:
             return str(row["category"])
+    store_name = _category_store_key(merchant)
+    printed_name = " ".join(raw_name.casefold().split())
+    if not store_name or not (printed_name or item_code):
+        return None
+    by_code: set[str] = set()
+    by_text: set[str] = set()
+    for row in connection.execute(
+        "SELECT r.merchant, i.item_code, i.raw_name, i.category FROM items i "
+        "JOIN receipts r ON r.id = i.receipt_id "
+        "WHERE r.tracker_id = ? AND r.status = 'confirmed' AND r.deleted_at IS NULL "
+        "AND ((? != '' AND i.item_code = ?) "
+        "OR (? != '' AND replace(lower(i.raw_name), ' ', '') = ?))",
+        (tracker_id, item_code, item_code, printed_name, printed_name.replace(" ", "")),
+    ):
+        if _category_store_key(row["merchant"]) != store_name:
+            continue
+        saved_code = row["item_code"]
+        if item_code and saved_code:
+            if item_code == saved_code:
+                by_code.add(row["category"])
+        elif printed_name == " ".join(row["raw_name"].casefold().split()):
+            by_text.add(row["category"])
+    categories = by_code or by_text
+    if len(categories) == 1 and "Uncategorized" not in categories:
+        return categories.pop()
     return None
+
+
+def _category_store_key(merchant: str) -> str:
+    """Normalize apostrophe and spacing differences for category matching.
+
+    Parameters
+    ----------
+    merchant : str
+        Saved or OCR-derived store name.
+
+    Returns
+    -------
+    str
+        Comparable merchant key.
+    """
+    if SMITHS_HEADER.fullmatch(merchant.strip()):
+        return "smiths"
+    return " ".join(merchant.casefold().replace("’", "").replace("'", "").split())
 
 
 def list_categories(
@@ -837,8 +935,10 @@ def save_review(
         if not name:
             raise ValueError("Each item needs a name")
         item_code = str(item.get("item_code", ""))[:14]
-        if item_code and (not item_code.isdigit() or len(item_code) < 11):
-            raise ValueError("Item codes must contain 11 to 14 digits")
+        if item_code and (
+            not item_code.isdigit() or len(item_code) not in {4, 10, 11, 12, 13, 14}
+        ):
+            raise ValueError("Item codes must contain 4 or 10 to 14 digits")
         category = str(item.get("category", "Uncategorized")).strip()[:80]
         if not category:
             raise ValueError("Each item needs a category")
@@ -901,24 +1001,52 @@ def save_review(
                     "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET name=excluded.name",
                     (tracker_id, merchant.strip().casefold(), name_key, item[2]),
                 )
-            item_key = (
-                f"code:{item_code}"
-                if item_code
-                else f"text:{raw_name.strip().casefold()}"
+            _remember_item_category(
+                connection, tracker_id, merchant, raw_name, item_code, category
             )
-            if category == "Uncategorized":
-                connection.execute(
-                    "DELETE FROM item_categories WHERE tracker_id = ? "
-                    "AND merchant = ? AND item_key = ?",
-                    (tracker_id, merchant.strip().casefold(), item_key),
-                )
-            else:
-                connection.execute(
-                    "INSERT INTO item_categories VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET category=excluded.category",
-                    (tracker_id, merchant.strip().casefold(), item_key, category),
-                )
     return True
+
+
+def _remember_item_category(
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    merchant: str,
+    raw_name: str,
+    item_code: str | None,
+    category: str,
+) -> None:
+    """Record a human-confirmed category for future receipts.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Current purchase update transaction.
+    tracker_id : str
+        Tracker owning the purchase.
+    merchant : str
+        Saved store name.
+    raw_name : str
+        Printed item description.
+    item_code : str or None
+        Printed product code.
+    category : str
+        Confirmed category.
+    """
+    item_key = (
+        f"code:{item_code}" if item_code else f"text:{raw_name.strip().casefold()}"
+    )
+    if category == "Uncategorized":
+        connection.execute(
+            "DELETE FROM item_categories WHERE tracker_id = ? "
+            "AND merchant = ? AND item_key = ?",
+            (tracker_id, merchant.strip().casefold(), item_key),
+        )
+    else:
+        connection.execute(
+            "INSERT INTO item_categories VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET category=excluded.category",
+            (tracker_id, merchant.strip().casefold(), item_key, category),
+        )
 
 
 def list_rules(

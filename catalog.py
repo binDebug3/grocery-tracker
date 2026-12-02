@@ -122,6 +122,8 @@ def readable_printed_name(raw_name: str) -> str | None:
         return "Bran flakes"
     if re.fullmatch(r"GV\s*CORNSTARCH", normalized):
         return "Cornstarch"
+    if re.fullmatch(r"STO\s+CRT\s+BABY\s+ORGNC(?:\s*FV)?", normalized):
+        return "Organic baby carrots"
     return None
 
 

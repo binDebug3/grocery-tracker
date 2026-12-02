@@ -505,13 +505,18 @@ class GroceryHandler(BaseHTTPRequestHandler):
             Response is written to the client.
         """
         path = urlparse(self.path).path
-        if not path.startswith("/api/receipts/"):
+        if path != "/api/insights/items" and not path.startswith("/api/receipts/"):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
             payload = self.read_json()
             with closing(store.connect(DATA_DIR)) as connection:
-                if self.tracker_access(connection, path) is None:
+                tracker_id = self.tracker_access(connection, path)
+                if tracker_id is None:
+                    return
+                if path == "/api/insights/items":
+                    store.update_insight_items(connection, tracker_id, payload)
+                    self.send_json(HTTPStatus.OK, {"status": "updated"})
                     return
             if path.endswith("/draft"):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix("/draft")

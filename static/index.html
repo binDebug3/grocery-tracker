@@ -67,6 +67,9 @@
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>
             <details id="location-details" class="location-details"><summary>Store location <span id="location-summary"></span></summary><div class="field-grid"><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label></div></details>
             <div class="items-head"><div><h3>Purchased items <span id="item-count"></span></h3><small id="confidence-summary">OCR text scores appear beside each item</small></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
+            <div class="item-columns" aria-hidden="true">
+              <span>#</span><span>Item</span><span>Price</span><span>Qty</span><span>Unit</span><span>Category</span><span></span>
+            </div>
             <div id="item-list"></div>
             <button type="button" class="secondary-button add-item-bottom" id="add-item-bottom">＋ Add item at bottom</button>
             <details id="receipt-check" class="receipt-check"><summary id="receipt-check-summary">Checking totals</summary><div id="receipt-check-detail"></div></details>
@@ -78,7 +81,15 @@
       <section id="insights-view" class="view" hidden>
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
-        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div><button type="button" id="categorize-purchases" class="plain-link" hidden></button></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
+        <section class="surface spending-section" aria-labelledby="spending-title">
+          <div class="section-head">
+            <h2 id="spending-title">Spending over time</h2>
+            <label>Group by<select id="spending-group"><option value="store">Store</option><option value="category">Category</option></select></label>
+          </div>
+          <p id="spending-note" class="fine-print"></p>
+          <div id="spending-chart"></div>
+        </section>
         <section class="surface product-section"><div class="section-head"><div><div class="eyebrow">PRICE HISTORY</div><h2>Repeat purchases</h2></div><span id="product-count"></span></div><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><div id="product-list"></div></section>
       </section>
       <section id="product-view" class="view" hidden>
@@ -94,6 +105,22 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button></nav>
+  <dialog id="uncategorized-purchases" aria-labelledby="uncategorized-title">
+    <div class="uncategorized-dialog-content">
+      <div class="dialog-head"><h2 id="uncategorized-title">Uncategorized purchases</h2><button type="button" class="close-button" id="close-uncategorized" aria-label="Close">×</button></div>
+      <div id="uncategorized-list"></div>
+    </div>
+  </dialog>
+  <dialog id="insight-edit-dialog" aria-labelledby="insight-edit-title">
+    <form id="insight-edit-form">
+      <div class="dialog-head"><h2 id="insight-edit-title"></h2><button type="button" class="close-button" id="cancel-insight-edit" aria-label="Cancel">×</button></div>
+      <p id="insight-edit-scope"></p>
+      <label><span id="insight-edit-label"></span><input name="value" required></label>
+      <datalist id="insight-category-options"></datalist>
+      <p id="insight-edit-message" role="status"></p>
+      <button type="submit" class="primary-button">Save</button>
+    </form>
+  </dialog>
   <dialog id="upload-dialog" aria-labelledby="upload-title">
     <form id="upload-form">
       <div class="dialog-head">

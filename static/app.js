@@ -148,12 +148,18 @@ function itemRows(source) {
   return source.flatMap(purchase => purchase.items.map(item => ({...item, merchant: purchase.merchant, purchased_at: purchase.purchased_at, receipt_id: purchase.id})));
 }
 
-function renderBars(target, rows, emptyDetail) {
+function renderBars(target, rows, emptyDetail, onUncategorized) {
   target.replaceChildren();
   if (!rows.length) { target.append(emptyState('No data yet.', emptyDetail)); return; }
   const maximum = Math.max(...rows.map(row => row.total), 1);
   for (const row of rows.slice(0, 7)) {
-    const block = document.createElement('div'); block.className = 'bar-block';
+    const actionable = row.name === 'Uncategorized' && onUncategorized;
+    const block = document.createElement(actionable ? 'button' : 'div'); block.className = 'bar-block';
+    if (actionable) {
+      block.type = 'button';
+      block.classList.add('category-action');
+      block.addEventListener('click', onUncategorized);
+    }
     const text = document.createElement('div'); text.className = 'bar-label'; text.append(label(row.name)); text.append(label(money(row.total))); block.append(text);
     const track = document.createElement('div'); track.className = 'bar-track'; const fill = document.createElement('div'); fill.className = 'bar-fill'; fill.style.width = `${Math.max(2, row.total / maximum * 100)}%`; track.append(fill); block.append(track); target.append(block);
   }
@@ -190,6 +196,82 @@ function productGroups(source) {
   return [...groups.values()].sort((a, b) => b.observations.length - a.observations.length || a.name.localeCompare(b.name));
 }
 
+const insightEditDialog = document.querySelector('#insight-edit-dialog');
+const insightEditForm = document.querySelector('#insight-edit-form');
+let insightEdit = null;
+
+function unitDescription(unit) {
+  return unit.toLowerCase() === 'each' ? 'each' : `per ${unit}`;
+}
+
+function openInsightEdit(field, items, value) {
+  const isCategory = field === 'category';
+  insightEdit = {field, item_ids: items.map(item => item.id)};
+  document.querySelector('#insight-edit-title').textContent = isCategory ? 'Categorize purchase' : 'Rename repeat purchase';
+  document.querySelector('#insight-edit-label').textContent = isCategory ? 'Category' : 'Item name';
+  document.querySelector('#insight-edit-scope').textContent = isCategory
+    ? items[0].name
+    : `Renames ${items.length} purchases in the selected period.`;
+  document.querySelector('#insight-edit-message').textContent = '';
+  const input = insightEditForm.elements.value;
+  input.maxLength = isCategory ? 80 : 200;
+  input.value = value;
+  if (isCategory) {
+    document.querySelector('#insight-category-options').replaceChildren(
+      ...categories.filter(name => name !== 'Uncategorized').map(name => new Option(name)),
+    );
+    input.setAttribute('list', 'insight-category-options');
+  } else {
+    input.removeAttribute('list');
+  }
+  insightEditDialog.showModal();
+  input.select();
+}
+
+document.querySelector('#cancel-insight-edit').addEventListener('click', () => insightEditDialog.close());
+insightEditForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const value = insightEditForm.elements.value.value.trim();
+  const save = insightEditForm.querySelector('[type=submit]');
+  if (!insightEdit || !value || save.disabled) return;
+  const edit = insightEdit;
+  save.disabled = true;
+  try {
+    await request('/api/insights/items', {method: 'PUT', body: JSON.stringify({...edit, value})});
+    if (insightEdit === edit) insightEditDialog.close();
+    await loadInsights();
+  } catch (error) {
+    if (insightEdit === edit) document.querySelector('#insight-edit-message').textContent = error.message;
+  } finally {
+    save.disabled = false;
+  }
+});
+
+const uncategorizedDialog = document.querySelector('#uncategorized-purchases');
+const categorizePurchases = document.querySelector('#categorize-purchases');
+const openUncategorized = () => uncategorizedDialog.showModal();
+categorizePurchases.addEventListener('click', openUncategorized);
+document.querySelector('#close-uncategorized').addEventListener('click', () => uncategorizedDialog.close());
+
+function renderUncategorized(items, showButton) {
+  const pending = items.filter(item => !item.category || item.category === 'Uncategorized');
+  categorizePurchases.hidden = !pending.length || !showButton;
+  categorizePurchases.textContent = `Categorize purchases (${pending.length})`;
+  const list = document.querySelector('#uncategorized-list');
+  list.replaceChildren();
+  if (!pending.length) list.append(label('All purchases in this period are categorized.'));
+  for (const item of pending) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'product-row';
+    const name = document.createElement('div');
+    name.append(label(item.name), label([item.merchant, item.purchased_at].filter(Boolean).join(' · '), 'insight-item-date'));
+    row.append(name, label(money(item.price_cents), 'product-range'));
+    row.addEventListener('click', () => openInsightEdit('category', [item], ''));
+    list.append(row);
+  }
+}
+
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
   const filtered = productGroups(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
@@ -197,17 +279,148 @@ function renderProductList() {
   document.querySelector('#product-count').textContent = `${filtered.length} items`;
   if (!filtered.length) { list.append(emptyState('No repeat items yet.', 'Confirm the same item on two receipts to see its price history.')); return; }
   for (const group of filtered) {
-    const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button';
-    const left = document.createElement('div'); const name = document.createElement('strong'); name.textContent = group.name; left.append(name);
-    const detail = document.createElement('small'); detail.textContent = `${group.observations.length} purchase${group.observations.length === 1 ? '' : 's'} · per ${group.unit}`; left.append(detail); row.append(left);
-    const prices = group.observations.map(item => item.unit_cents); row.append(label(`${money(Math.min(...prices))}–${money(Math.max(...prices))}`, 'product-range'));
-    row.addEventListener('click', () => openProduct(group.key)); list.append(row);
+    const entry = document.createElement('div'); entry.className = 'repeat-purchase';
+    const info = document.createElement('div'); info.className = 'repeat-purchase-info';
+    const name = document.createElement('button'); name.className = 'product-name'; name.type = 'button';
+    name.textContent = group.name; name.setAttribute('aria-label', `Rename ${group.name}`);
+    name.addEventListener('click', () => openInsightEdit('name', group.observations, group.name));
+    const detail = label(`${group.observations.length} purchases · ${unitDescription(group.unit)}`, 'insight-item-date');
+    info.append(name, detail);
+    const prices = group.observations.map(item => item.unit_cents);
+    const history = document.createElement('button'); history.type = 'button'; history.className = 'product-history plain-link';
+    history.textContent = `${money(Math.min(...prices))}–${money(Math.max(...prices))} →`;
+    history.setAttribute('aria-label', `View price history for ${group.name}`);
+    history.addEventListener('click', () => openProduct(group.key));
+    entry.append(info, history); list.append(entry);
   }
 }
 
+const spendingDay = 86_400_000;
+const spendingColors = ['#28634c', '#75a77c', '#d4ae5e', '#7294ad', '#b78371', '#b8bbb0'];
+
+function rollingSpending(events, start, end) {
+  const ordered = events.filter(event => event.day >= start - 27 && event.day <= end)
+    .sort((a, b) => a.day - b.day);
+  const ranked = totalsBy(ordered, event => event.group, event => event.cents);
+  const names = ranked.slice(0, 5).map(group => group.name);
+  const indexes = new Map(names.map((name, index) => [name, index]));
+  if (ranked.length > names.length) names.push('Other groups');
+
+  const days = [];
+  for (let day = end; day > start; day -= 7) days.push(day);
+  days.push(start);
+  days.reverse();
+
+  const values = names.map(() => 0);
+  let left = 0;
+  let right = 0;
+  const points = days.map(day => {
+    while (right < ordered.length && ordered[right].day <= day) {
+      const event = ordered[right++];
+      values[indexes.get(event.group) ?? 5] += event.cents;
+    }
+    while (left < right && ordered[left].day < day - 27) {
+      const event = ordered[left++];
+      values[indexes.get(event.group) ?? 5] -= event.cents;
+    }
+    return {day, values: [...values], total: values.reduce((sum, amount) => sum + amount, 0)};
+  });
+  return {names, points};
+}
+
+function renderSpendingChart() {
+  const target = document.querySelector('#spending-chart');
+  target.replaceChildren();
+  const byCategory = document.querySelector('#spending-group').value === 'category';
+  const period = document.querySelector('#insights-period').value;
+  const now = new Date();
+  const end = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / spendingDay;
+  const cutoff = new Date(now);
+  if (period !== 'all') cutoff.setMonth(cutoff.getMonth() - Number(period));
+  const events = purchases.flatMap(purchase => {
+    const date = purchaseDate(purchase);
+    if (!date) return [];
+    const day = Date.parse(purchase.purchased_at) / spendingDay;
+    if (day > end) return [];
+    return byCategory
+      ? purchase.items.map(item => ({day, group: item.category || 'Uncategorized', cents: item.price_cents}))
+      : [{day, group: purchase.merchant || 'Unknown store', cents: purchase.total_cents || 0}];
+  });
+  document.querySelector('#spending-note').textContent =
+    `Trailing 28 days, sampled weekly. ${byCategory ? 'Item prices by category.' : 'Receipt totals by store.'}`;
+  if (!events.length) {
+    target.append(emptyState('No dated spending yet.', 'Confirm a dated receipt to see spending over time.'));
+    return;
+  }
+  const start = period === 'all'
+    ? Math.min(end - 7, events.reduce((first, event) => Math.min(first, event.day), end))
+    : Date.UTC(cutoff.getFullYear(), cutoff.getMonth(), cutoff.getDate()) / spendingDay;
+  const {names, points} = rollingSpending(events, start, end);
+  const highest = points.reduce((maximum, point) => Math.max(maximum, point.total), 0);
+  if (!highest) {
+    target.append(emptyState('No spending in this period.', 'Choose a longer time period to see earlier purchases.'));
+    return;
+  }
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 600 150');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('spending-svg');
+  const x = day => (day - start) * 600 / (end - start);
+  const y = cents => 150 - cents * 145 / highest;
+  const base = points.map(() => 0);
+  names.forEach((name, band) => {
+    const lower = points.map((point, i) => `${x(point.day)},${y(base[i])}`);
+    const upper = points.map((point, i) => {
+      base[i] += point.values[band];
+      return `${x(point.day)},${y(base[i])}`;
+    });
+    const area = document.createElementNS(ns, 'polygon');
+    area.setAttribute('points', [...upper, ...lower.reverse()].join(' '));
+    area.setAttribute('fill', spendingColors[band]);
+    const title = document.createElementNS(ns, 'title'); title.textContent = name; area.append(title);
+    svg.append(area);
+  });
+  const marker = document.createElementNS(ns, 'line');
+  marker.setAttribute('y1', '0'); marker.setAttribute('y2', '150');
+  marker.classList.add('spending-marker'); svg.append(marker);
+
+  const dateLabel = day => new Date(day * spendingDay).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+  const scale = document.createElement('div'); scale.className = 'chart-labels';
+  scale.append(label(dateLabel(start)), label(dateLabel(end)));
+  const inspection = document.createElement('label'); inspection.textContent = 'Inspect a week';
+  const slider = document.createElement('input'); slider.type = 'range';
+  slider.min = '0'; slider.max = String(points.length - 1); slider.value = slider.max;
+  inspection.append(slider);
+  const summary = document.createElement('div'); summary.className = 'spending-summary';
+  const legend = document.createElement('ul'); legend.className = 'spending-legend';
+  function inspect() {
+    const point = points[Number(slider.value)];
+    const at = x(point.day);
+    marker.setAttribute('x1', at); marker.setAttribute('x2', at);
+    summary.textContent = `${dateLabel(point.day - 27)} – ${dateLabel(point.day)} · ${money(point.total)}`;
+    slider.setAttribute('aria-valuetext', summary.textContent);
+    legend.replaceChildren(...names.map((name, band) => {
+      const entry = document.createElement('li');
+      const dot = label('', 'spending-swatch'); dot.style.background = spendingColors[band];
+      entry.append(dot, label(name), label(money(point.values[band])));
+      return entry;
+    }));
+  }
+  slider.addEventListener('input', inspect);
+  inspect();
+  target.append(svg, scale, inspection, summary, legend);
+}
+
+document.querySelector('#spending-group').addEventListener('change', renderSpendingChart);
+
 async function loadInsights() {
   try {
-    purchases = await request('/api/insights');
+    [purchases] = await Promise.all([request('/api/insights'), loadCategories()]);
     const selected = purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value));
     const dated = selected.filter(purchaseDate).length;
     const categorized = itemRows(selected);
@@ -218,8 +431,11 @@ async function loadInsights() {
       metric('Saved items', String(categorized.length), 'Across selected receipts'),
       metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size), 'Based on saved store names'),
     );
-    renderBars(document.querySelector('#category-chart'), totalsBy(categorized, item => item.category, item => item.price_cents), 'Add item lines to confirmed receipts.');
+    const categoryTotals = totalsBy(categorized, item => item.category, item => item.price_cents);
+    renderBars(document.querySelector('#category-chart'), categoryTotals, 'Add item lines to confirmed receipts.', openUncategorized);
     renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
+    renderUncategorized(categorized, !categoryTotals.slice(0, 7).some(group => group.name === 'Uncategorized'));
+    renderSpendingChart();
     renderProductList();
   } catch (error) { document.querySelector('#insight-metrics').textContent = error.message; }
 }
@@ -246,7 +462,7 @@ function openProduct(key) {
   const group = productGroups(selected).find(product => product.key === key);
   if (!group) return;
   document.querySelector('#product-title').textContent = group.name;
-  document.querySelector('#product-unit').textContent = `per ${group.unit}`;
+  document.querySelector('#product-unit').textContent = unitDescription(group.unit);
   const observations = group.observations;
   const prices = observations.map(item => item.unit_cents);
   const latest = [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at))[0];
@@ -264,7 +480,7 @@ function openProduct(key) {
   const caveat = document.createElement('p'); caveat.className = 'fine-print'; caveat.textContent = 'Observed average for this saved name and unit. Package sizes and promotions may differ.'; storeTarget.append(caveat);
   const history = document.querySelector('#product-purchases'); history.replaceChildren();
   document.querySelector('#product-purchase-count').textContent = `${observations.length} entries`;
-  [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} / ${item.unit}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
+  [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(item.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
   showView('product');
 }
 
@@ -295,7 +511,7 @@ function addItem(item = {}, placement = 'bottom') {
   main.append(itemField('Item', item.name || '', 'item-name'));
   const price = itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'); price.insertBefore(label('$', 'money-prefix'), price.querySelector('input')); main.append(price);
   price.querySelector('input').addEventListener('input', () => editor.classList.toggle('needs-price', !!editor.querySelector('.item-name input').value.trim() && !price.querySelector('input').value));
-  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); main.append(remove); editor.append(main);
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); editor.append(main);
   const meta = document.createElement('div'); meta.className = 'item-meta';
   meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
   meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
@@ -312,7 +528,7 @@ function addItem(item = {}, placement = 'bottom') {
   }
   newCategory.addEventListener('blur', finishCategory);
   newCategory.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishCategory(); } });
-  meta.append(category); editor.append(meta);
+  meta.append(category); editor.append(meta, remove);
   const priceHint = label('Price needed—check the receipt', 'price-hint'); editor.append(priceHint);
   const remember = document.createElement('label'); remember.className = 'item-remember'; remember.hidden = true;
   const rememberBox = document.createElement('input'); rememberBox.type = 'checkbox'; remember.append(rememberBox, label('Remember this name for next time'));

@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from itertools import pairwise
 from typing import Any
 
-TOTAL_LABEL = re.compile(r"(?:GRAND\s+)?TOTAL(?:\s+DUE)?[ :]*", re.IGNORECASE)
+TOTAL_LABEL = re.compile(
+    r"(?:(?:GRAND\s+)?TOTAL(?:\s+DUE)?|\*{2,}\s*BALANCE)[ :]*", re.IGNORECASE
+)
+SMITHS_HEADER = re.compile(r"SMITH(?:['’I])?S", re.IGNORECASE)
+SMITHS_MARKERS = {"FV", "SC", "WT", "IM"}
 QUANTITY_DETAIL = re.compile(
     r"(\d+)\s+AT\s+\d+\s+FOR\s+\$?\d{0,5}[.,]\d{2}",
     re.IGNORECASE,
 )
-AMOUNT = re.compile(r"(?:^|\s)\$?(\d{1,5}[.,]\d{2})\s*[A-Z]?$", re.IGNORECASE)
+AMOUNT_PREFIX = r"(?:^|\s|(?<=:))\$?(\d{0,5}[.,]\d{2})"
+AMOUNT = re.compile(AMOUNT_PREFIX + r"\s*[A-Z]?$", re.IGNORECASE)
+SMITHS_AMOUNT = re.compile(AMOUNT_PREFIX + r"(?:\s*[A-Z]|\s+5)?$", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
 ADDRESS = re.compile(
     r"^(?:\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b"
@@ -62,7 +69,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [texts[index] for index in source_indexes]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-7",
+        "parser_version": "heuristic-8",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -94,6 +101,10 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     )
     if reams_header:
         result["merchant"] = reams_header
+    smiths = SMITHS_HEADER.fullmatch(result["merchant"]) is not None
+    if smiths:
+        result["merchant"] = "Smith's"
+    item_amount = SMITHS_AMOUNT if smiths else AMOUNT
     for text in texts:
         date = DATE.search(text)
         if date and not result["purchased_at"]:
@@ -103,12 +114,24 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 result["purchased_at"] = datetime(year, month, day).date().isoformat()
             except ValueError:
                 pass
-        if ADDRESS.search(text) and not result["street"]:
-            result["street"] = text[:200]
+        address = re.sub(r"\bBIVD\.?$", "Blvd.", text, flags=re.IGNORECASE)
+        if ADDRESS.search(address) and not result["street"]:
+            result["street"] = address[:200]
         location = CITY_STATE.match(text)
         if location and not result["city"]:
             result["city"], result["state"], result["zip_code"] = location.groups()
             result["city"] = result["city"].replace("0", "O").strip()
+    for text, following in pairwise(texts[:12]):
+        joined = f"{text} {following}"
+        if not result["street"] and ADDRESS.fullmatch(joined):
+            result["street"] = joined[:200]
+        if not result["city"] and re.match(
+            r"[A-Z]{2}\s+\d{5}", following, re.IGNORECASE
+        ):
+            location = CITY_STATE.fullmatch(joined)
+            if location:
+                city, result["state"], result["zip_code"] = location.groups()
+                result["city"] = city.replace("0", "O").strip()
     tax_amounts: list[int] = []
     for text, _ in rows:
         amount = AMOUNT.search(text)
@@ -120,15 +143,23 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             tax_amounts.append(_cents(amount.group(1)))
         if TOTAL_LABEL.fullmatch(text[: amount.start()]):
             result["total_cents"] = _cents(amount.group(1))
+    if not tax_amounts:
+        for label, value in pairwise(texts):
+            amount = AMOUNT.fullmatch(value)
+            if amount and re.fullmatch(r"(?:SALES\s+)?TAX:?", label, re.IGNORECASE):
+                tax_amounts.append(_cents(amount.group(1)))
     if tax_amounts:
         result["tax_cents"] = sum(tax_amounts)
     result.update(_positioned_summary(lines))
     first_purchase = 0
     for index, (text, _) in enumerate(rows):
-        amount = AMOUNT.search(text)
+        amount = item_amount.search(text)
         if amount and not EXCLUDE.search(text):
-            is_quantity_detail = QUANTITY_DETAIL.fullmatch(text[: amount.start()])
-            first_purchase = max(0, index - 1) if is_quantity_detail else index
+            detail = text[: amount.start()]
+            needs_previous = not detail or QUANTITY_DETAIL.fullmatch(detail)
+            first_purchase = max(0, index - 1) if needs_previous else index
+            if smiths and first_purchase and rows[first_purchase][0].upper() == "FV":
+                first_purchase -= 1
             break
     pending_name = ""
     pending_code = ""
@@ -137,14 +168,18 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     for row_index in range(first_purchase, len(rows)):
         text, row_confidence = rows[row_index]
         if re.match(
-            r"(?:SUBTOTAL|(?:GRAND\s+)?TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE
+            r"(?:SUBTOTAL|(?:GRAND\s+)?TOTAL|TENDER|PAYMENT|\*{2,}\s*BALANCE)\b",
+            text,
+            re.IGNORECASE,
         ):
             break
-        amount = AMOUNT.search(text)
+        amount = item_amount.search(text)
         if not amount:
+            if smiths and text.upper() in SMITHS_MARKERS:
+                continue
             code_match = ITEM_CODE.search(text)
             candidate = ITEM_CODE.sub("", text).strip()
-            candidate = re.sub(r"\s+F{1,3}$", "", candidate).strip()
+            candidate = re.sub(r"(?:^|\s+)F{1,3}$", "", candidate).strip()
             if re.search(r"[A-Z]", candidate, re.IGNORECASE) and not EXCLUDE.search(
                 candidate
             ):
@@ -159,14 +194,22 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         code_match = ITEM_CODE.search(name)
         item_code = code_match.group().rstrip("F") if code_match else ""
         name = ITEM_CODE.sub("", name).strip()
-        name = re.sub(r"\s+F{1,3}$", "", name).strip()
+        name = re.sub(r"(?:^|\s+)F{1,3}$", "", name).strip()
         quantity = "1"
         unit = "each"
         weight = re.match(r"^(\d+[.,]\d+)\s+[l1]b\b", name, re.IGNORECASE)
         count = QUANTITY_DETAIL.fullmatch(name)
-        if count and not (pending_code and pending_row == row_index - 1):
+        adjacent_item = pending_row == row_index - 1
+        smiths_price = smiths and (
+            adjacent_item
+            or (pending_row == row_index - 2 and rows[row_index - 1][0].upper() == "FV")
+        )
+        standalone_price = item_amount.fullmatch(text) is not None
+        if count and not (pending_code and adjacent_item):
             continue
-        uses_pending = bool((weight or count) and pending_name)
+        if standalone_price and not (smiths_price or (pending_code and adjacent_item)):
+            continue
+        uses_pending = bool((weight or count or standalone_price) and pending_name)
         if uses_pending:
             name = pending_name
             item_code = pending_code
@@ -183,6 +226,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 )
         if not name or not re.search(r"[A-Z]", name, re.IGNORECASE):
             continue
+        sources = (
+            list(range(pending_row, row_index + 1)) if uses_pending else [row_index]
+        )
         result["items"].append(
             {
                 "raw_name": name[:200],
@@ -193,10 +239,8 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 "unit": unit,
                 "price_cents": _cents(amount.group(1)),
                 "ocr_confidence": row_confidence,
-                "source_rows": [pending_row, row_index]
-                if uses_pending
-                else [row_index],
-                "source_text": [rows[pending_row][0], text] if uses_pending else [text],
+                "source_rows": sources,
+                "source_text": [rows[index][0] for index in sources],
             }
         )
         pending_name = ""
@@ -443,12 +487,23 @@ def _unpriced_coded_items(
     known_codes = {item["item_code"] for item in parsed_items if item["item_code"]}
     known_names = {item["raw_name"].casefold() for item in parsed_items}
     missing: list[dict[str, Any]] = []
-    for index, text in enumerate(texts[:-1]):
+    for index, text in enumerate(texts):
         if re.search(r"\b(?:SUBTOTAL|TOTAL)\b", text, re.IGNORECASE):
             break
-        name = text.strip()
-        following = re.sub(r"\s+F$", "F", texts[index + 1].strip())
-        code_match = ITEM_CODE.fullmatch(following)
+        name = text
+        source_text = [text]
+        normalized = re.sub(r"\s+F$", "F", text)
+        inline_code = ITEM_CODE.search(normalized)
+        code_match: re.Match[str] | None
+        if inline_code and inline_code.end() == len(normalized):
+            name = text[: inline_code.start()].strip()
+            code_match = inline_code
+        elif index + 1 < len(texts):
+            following = texts[index + 1]
+            code_match = ITEM_CODE.fullmatch(re.sub(r"\s+F$", "F", following))
+            source_text.append(following)
+        else:
+            continue
         if (
             code_match is None
             or AMOUNT.search(name)
@@ -472,8 +527,8 @@ def _unpriced_coded_items(
                 "price_cents": None,
                 "ocr_confidence": None,
                 "needs_price": True,
-                "source_rows": [index, index + 1],
-                "source_text": [name, texts[index + 1]],
+                "source_rows": list(range(index, index + len(source_text))),
+                "source_text": source_text,
             }
         )
         known_codes.add(code)
