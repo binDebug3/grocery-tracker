@@ -88,6 +88,8 @@ def prepare_check(receipt: dict[str, Any], model: str) -> dict[str, Any] | None:
         for field in HEADER_FIELDS[:3]
         if header[field] is None or header[field] == ""
     ]
+    if any(item["quantity"] == "" for item in items):
+        issues.append("Some printed weights could not be verified")
     if not items:
         issues.append("No item rows were parsed")
     elif any(not item["name"] or item["price_cents"] is None for item in items):
@@ -301,7 +303,7 @@ def prepare_merges(
         store = purchase["merchant"].strip().lower()
         for item in purchase["items"]:
             name = item["name"].strip()
-            unit = item["unit"].strip().lower() or "each"
+            unit = item.get("comparison_unit") or item["unit"].strip().lower() or "each"
             key = (name.lower(), unit)
             if not name or (key not in names and len(names) >= 160):
                 continue

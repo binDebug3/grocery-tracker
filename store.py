@@ -6,13 +6,14 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any
 
 import catalog
-from receipt_parser import PARSER_VERSION, SMITHS_HEADER, parse_lines
+from receipt_parser import PARSER_VERSION, SMITHS_HEADER, WEIGHT_UNITS, parse_lines
 
 DEFAULT_TRACKER = "legacy"
 SCHEMA_VERSION = 4
@@ -438,6 +439,36 @@ def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:
     return [str(row["id"]) for row in rows]
 
 
+POUNDS_PER_UNIT = {"lb": 1.0, "oz": 1 / 16, "kg": 1 / 0.45359237, "g": 1 / 453.59237}
+
+
+def comparison_amount(quantity: str, unit: str) -> tuple[float | None, str]:
+    """Normalize compatible weight observations to pounds.
+
+    Parameters
+    ----------
+    quantity : str
+        Saved item quantity as printed or corrected by the reviewer.
+    unit : str
+        Saved unit label.
+
+    Returns
+    -------
+    tuple[float or None, str]
+        Positive comparison quantity and unit, or None for an unusable amount.
+    """
+    unit = unit.strip().lower() or "each"
+    weight = WEIGHT_UNITS.get(unit)
+    comparison_unit = "lb" if weight else unit
+    try:
+        amount = float(quantity.strip().replace(",", "."))
+    except ValueError:
+        return None, comparison_unit
+    if weight:
+        amount *= POUNDS_PER_UNIT[weight]
+    return (amount if math.isfinite(amount) and amount > 0 else None), comparison_unit
+
+
 def list_insight_purchases(
     connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
 ) -> list[dict[str, Any]]:
@@ -473,6 +504,10 @@ def list_insight_purchases(
                 (row["id"],),
             )
         ]
+        for item in row["items"]:
+            item["comparison_quantity"], item["comparison_unit"] = comparison_amount(
+                item["quantity"], item["unit"]
+            )
         result.append(row)
     return result
 

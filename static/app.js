@@ -218,9 +218,9 @@ async function loadHome() {
 function productGroups(source) {
   const groups = new Map();
   for (const item of itemRows(source)) {
-    const quantity = Number(item.quantity);
+    const quantity = item.comparison_quantity;
     if (!item.name || !Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(item.price_cents)) continue;
-    const unit = (item.unit || 'each').trim().toLowerCase();
+    const unit = item.comparison_unit;
     const key = `${item.name.trim().toLowerCase()}|${unit}`;
     if (!groups.has(key)) groups.set(key, {key, name: item.name.trim(), unit, observations: []});
     groups.get(key).observations.push({...item, unit_cents: item.price_cents / quantity});
@@ -308,7 +308,7 @@ function renderInsightCategories(refreshList = true) {
 function allProductItems(group) {
   return itemRows(purchases).filter(item =>
     item.name.trim().toLowerCase() === group.name.toLowerCase() &&
-    (item.unit || 'each').trim().toLowerCase() === group.unit
+    item.comparison_unit === group.unit
   );
 }
 
@@ -799,15 +799,37 @@ function openProduct(key, fromHistory = false, allTime = false) {
     metric('Stores', String(new Set(observations.map(item => item.merchant).filter(Boolean)).size), 'Same saved item and unit'),
   );
   drawPriceChart(document.querySelector('#price-chart'), observations);
-  const stores = totalsBy(observations, item => item.merchant || 'Unknown store', item => item.unit_cents);
-  const counts = new Map(); for (const item of observations) counts.set(item.merchant || 'Unknown store', (counts.get(item.merchant || 'Unknown store') || 0) + 1);
-  const comparisons = stores.map(row => ({name: row.name, total: row.total / counts.get(row.name), count: counts.get(row.name)})).sort((a, b) => a.total - b.total);
-  const storeTarget = document.querySelector('#product-stores'); storeTarget.replaceChildren();
-  for (const store of comparisons) { const row = document.createElement('div'); row.className = 'comparison-row'; const text = document.createElement('div'); const name = document.createElement('strong'); name.textContent = store.name; text.append(name); const count = document.createElement('small'); count.textContent = `${store.count} observed purchase${store.count === 1 ? '' : 's'}`; text.append(count); row.append(text); row.append(label(money(store.total), 'comparison-price')); storeTarget.append(row); }
-  const caveat = document.createElement('p'); caveat.className = 'fine-print'; caveat.textContent = 'Observed average for this saved name and unit. Package sizes and promotions may differ.'; storeTarget.append(caveat);
+  const stores = new Map();
+  for (const item of observations) {
+    const merchant = item.merchant || 'Unknown store';
+    if (!stores.has(merchant)) stores.set(merchant, []);
+    stores.get(merchant).push(item);
+  }
+  const storeTarget = document.querySelector('#product-stores');
+  storeTarget.replaceChildren();
+  for (const [merchant, items] of [...stores].sort(([left], [right]) => left.localeCompare(right))) {
+    const values = items.map(item => item.unit_cents);
+    const recent = items.map(item => item.purchased_at).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort().at(-1);
+    const low = money(Math.min(...values));
+    const high = money(Math.max(...values));
+    const row = document.createElement('div');
+    row.className = 'comparison-row';
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = merchant;
+    const count = document.createElement('small');
+    count.textContent = `${items.length} observed purchase${items.length === 1 ? '' : 's'}${recent ? ` · Latest ${recent}` : ''}`;
+    text.append(name, count);
+    row.append(text, label(low === high ? low : `${low}–${high}`, 'comparison-price'));
+    storeTarget.append(row);
+  }
+  const caveat = document.createElement('p');
+  caveat.className = 'fine-print';
+  caveat.textContent = `Observed prices ${unitDescription(group.unit)}. Varieties, package sizes, and promotions can affect prices.`;
+  storeTarget.append(caveat);
   const history = document.querySelector('#product-purchases'); history.replaceChildren();
   document.querySelector('#product-purchase-count').textContent = `${observations.length} entries`;
-  [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(item.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
+  [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(group.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
   showView('product', key, fromHistory, allTime);
 }
 
@@ -893,7 +915,13 @@ function addItem(item = {}, placement = 'bottom') {
   price.querySelector('input').addEventListener('input', () => editor.classList.toggle('needs-price', !!editor.querySelector('.item-name input').value.trim() && !price.querySelector('input').value));
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); editor.append(main);
   const meta = document.createElement('div'); meta.className = 'item-meta';
-  meta.append(itemField('Qty', item.quantity || '1', 'item-qty'));
+  const quantityField = itemField('Qty', item.quantity ?? '1', 'item-qty');
+  if (item.quantity === '') {
+    const input = quantityField.querySelector('input');
+    input.placeholder = 'Check';
+    input.title = 'Check the printed weight. Blank weights are excluded from price comparisons.';
+  }
+  meta.append(quantityField);
   meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
   const category = document.createElement('div'); category.className = 'item-category';
   const select = document.createElement('select');

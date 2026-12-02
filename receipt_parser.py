@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from itertools import pairwise
 from typing import Any
 
@@ -38,11 +39,39 @@ EXCLUDE = re.compile(
 ITEM_CODE = re.compile(r"(?<!\d)\d{11,14}F?\b")
 SPLIT_PRICE = re.compile(r"(\d{0,5}[.,]\d{2})\s+TF?", re.IGNORECASE)
 SPLIT_CODE = re.compile(r"(\d{4}|\d{10,14})(?:\s+(.+))?")
+WEIGHT_UNIT = r"(?:[l1]bs?|pounds?|kg|kilograms?|g|grams?|oz|ounces?)"
 SPLIT_WEIGHT = re.compile(
-    r"(\d+[.,]\d+)\s*[l1]b\s*(?:@|0)\s*"
-    r"\d{0,5}[.,]\d{2}\s*/[l1]b",
+    rf"(?<!\w)(?P<quantity>\d{{1,6}}(?:[.,]\d{{1,4}})?)\s*(?P<unit>{WEIGHT_UNIT})"
+    rf"\s*(?:@|\bAT\b|0)\s*\$?(?P<rate>\d{{0,5}}[.,]\d{{2}})"
+    rf"\s*(?:/\s*|PER\s+)(?P<rate_unit>{WEIGHT_UNIT})\s*$",
     re.IGNORECASE,
 )
+WALMART_WEIGHT = re.compile(
+    rf"(?<!\w)(?P<quantity>\d{{1,6}}[.,]\d{{1,4}})\s*(?P<unit>{WEIGHT_UNIT})\.?"
+    rf"\s*@\s*(?P<rate_quantity>\d{{1,6}}[.,]\d{{1,4}})\s*"
+    rf"(?P<rate_unit>{WEIGHT_UNIT})\.?\s*/\s*\$?(?P<rate>\d{{0,5}}[.,]\d{{2}})$",
+    re.IGNORECASE,
+)
+BARE_POUND_WEIGHT = re.compile(
+    r"(?P<quantity>\d+[.,]\d+)\s+(?P<unit>[l1]bs?)", re.IGNORECASE
+)
+WEIGHT_UNITS = {
+    "1b": "lb",
+    "lb": "lb",
+    "lbs": "lb",
+    "1bs": "lb",
+    "pound": "lb",
+    "pounds": "lb",
+    "oz": "oz",
+    "ounce": "oz",
+    "ounces": "oz",
+    "kg": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
+    "g": "g",
+    "gram": "g",
+    "grams": "g",
+}
 SPLIT_SUMMARY = re.compile(
     r"^SUBTOTAL(?: +\d+)?[ \n]+(\d{0,5}[.,]\d{2})\n"
     r"TAX[ \n]+(\d{0,5}[.,]\d{2})\n"
@@ -52,7 +81,41 @@ SPLIT_SUMMARY = re.compile(
 
 
 # Bump when parser output changes so stored initial results remain identifiable.
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
+
+
+def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
+    """Return a normalized unit and a weight supported by the line price.
+
+    Parameters
+    ----------
+    detail : re.Match[str]
+        Explicit quantity, unit, and rate printed on the receipt.
+    price_cents : int
+        Printed extended price for the item.
+
+    Returns
+    -------
+    tuple[str, str]
+        Quantity text, or an empty value requiring review, and its unit.
+    """
+    quantity = detail["quantity"].replace(",", ".")
+    unit = WEIGHT_UNITS[detail["unit"].lower()]
+    groups = detail.groupdict()
+    if Decimal(quantity) <= 0:
+        return "", unit
+    if "rate" in groups:
+        rate_unit = WEIGHT_UNITS[detail["rate_unit"].lower()]
+        rate_cents = _cents(detail["rate"])
+        basis = Decimal(groups.get("rate_quantity", "1").replace(",", "."))
+        if unit != rate_unit or basis <= 0:
+            return "", unit
+        expected = (Decimal(quantity) * rate_cents / basis).quantize(
+            Decimal(1), ROUND_HALF_UP
+        )
+        if abs(expected - price_cents) > 1:
+            return "", unit
+    return quantity, unit
 
 
 def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -73,7 +136,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [texts[index] for index in source_indexes]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-8",
+        "parser_version": "heuristic-9",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -160,8 +223,19 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         amount = item_amount.search(text)
         if amount and not EXCLUDE.search(text):
             detail = text[: amount.start()]
-            needs_previous = not detail or QUANTITY_DETAIL.fullmatch(detail)
+            needs_previous = (
+                not detail
+                or QUANTITY_DETAIL.fullmatch(detail)
+                or SPLIT_WEIGHT.fullmatch(detail.strip())
+                or WALMART_WEIGHT.fullmatch(detail.strip())
+                or BARE_POUND_WEIGHT.fullmatch(detail.strip())
+            )
             first_purchase = max(0, index - 1) if needs_previous else index
+            if first_purchase and (
+                SPLIT_WEIGHT.fullmatch(rows[first_purchase][0])
+                or WALMART_WEIGHT.fullmatch(rows[first_purchase][0])
+            ):
+                first_purchase -= 1
             if smiths and first_purchase and rows[first_purchase][0].upper() == "FV":
                 first_purchase -= 1
             break
@@ -169,6 +243,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     pending_code = ""
     pending_confidence: float | None = None
     pending_row = -1
+    pending_weight: re.Match[str] | None = None
     for row_index in range(first_purchase, len(rows)):
         text, row_confidence = rows[row_index]
         if re.match(
@@ -178,6 +253,24 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         ):
             break
         amount = item_amount.search(text)
+        detail_weight = SPLIT_WEIGHT.fullmatch(text) or WALMART_WEIGHT.fullmatch(text)
+        if detail_weight:
+            if result["items"]:
+                previous = result["items"][-1]
+                if (
+                    previous["unit"] == "each"
+                    and previous["quantity"] == "1"
+                    and previous["source_rows"][-1] == row_index - 1
+                ):
+                    previous["quantity"], previous["unit"] = matched_weight(
+                        detail_weight, previous["price_cents"]
+                    )
+                    previous["source_rows"].append(row_index)
+                    previous["source_text"].append(text)
+                    continue
+            if pending_row == row_index - 1:
+                pending_weight = detail_weight
+            continue
         if not amount:
             if smiths and text.upper() in SMITHS_MARKERS:
                 continue
@@ -191,6 +284,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 pending_code = code_match.group().rstrip("F") if code_match else ""
                 pending_confidence = row_confidence
                 pending_row = row_index
+                pending_weight = None
             continue
         if EXCLUDE.search(text) or DATE.search(text):
             continue
@@ -201,7 +295,14 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         name = re.sub(r"(?:^|\s+)F{1,3}$", "", name).strip()
         quantity = "1"
         unit = "each"
-        weight = re.match(r"^(\d+[.,]\d+)\s+[l1]b\b", name, re.IGNORECASE)
+        inline_weight = SPLIT_WEIGHT.search(name) or WALMART_WEIGHT.search(name)
+        if not inline_weight and pending_row == row_index - 1:
+            inline_weight = BARE_POUND_WEIGHT.fullmatch(name)
+        if inline_weight:
+            name = name[: inline_weight.start()].strip()
+        weight = inline_weight or (
+            pending_weight if pending_row == row_index - 2 else None
+        )
         count = QUANTITY_DETAIL.fullmatch(name)
         adjacent_item = pending_row == row_index - 1
         smiths_price = smiths and (
@@ -211,16 +312,20 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         standalone_price = item_amount.fullmatch(text) is not None
         if count and not (pending_code and adjacent_item):
             continue
-        if standalone_price and not (smiths_price or (pending_code and adjacent_item)):
+        if standalone_price and not (
+            smiths_price
+            or (pending_code and adjacent_item)
+            or (weight and pending_name)
+        ):
             continue
-        uses_pending = bool((weight or count or standalone_price) and pending_name)
+        uses_pending = bool(
+            pending_name
+            and (count or standalone_price or (weight and not name and adjacent_item))
+        )
         if uses_pending:
             name = pending_name
             item_code = pending_code
-            if weight:
-                quantity = weight.group(1).replace(",", ".")
-                unit = "lb"
-            elif count:
+            if count:
                 quantity = count.group(1)
             if pending_confidence is not None:
                 row_confidence = (
@@ -230,6 +335,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 )
         if not name or not re.search(r"[A-Z]", name, re.IGNORECASE):
             continue
+        price_cents = _cents(amount.group(1))
+        if weight and (inline_weight or uses_pending):
+            quantity, unit = matched_weight(weight, price_cents)
         sources = (
             list(range(pending_row, row_index + 1)) if uses_pending else [row_index]
         )
@@ -241,7 +349,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 "category": "Uncategorized",
                 "quantity": quantity,
                 "unit": unit,
-                "price_cents": _cents(amount.group(1)),
+                "price_cents": price_cents,
                 "ocr_confidence": row_confidence,
                 "source_rows": sources,
                 "source_text": [rows[index][0] for index in sources],
@@ -251,6 +359,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         pending_code = ""
         pending_confidence = None
         pending_row = -1
+        pending_weight = None
     missing = _unpriced_coded_items(texts, result["items"])
     for item in [*missing, *result["items"]]:
         name = str(item["raw_name"]).casefold()
@@ -375,15 +484,19 @@ def _split_priced_items(
             and not isinstance(score, bool)
             and 0 <= score <= 1
         ]
+        price_cents = _cents(price[1])
+        quantity, unit = (
+            matched_weight(weight, price_cents) if weight else ("1", "each")
+        )
         items.append(
             {
                 "raw_name": name[:200],
                 "item_code": code[1],
                 "name": name[:200],
                 "category": "Uncategorized",
-                "quantity": weight[1].replace(",", ".") if weight else "1",
-                "unit": "lb" if weight else "each",
-                "price_cents": _cents(price[1]),
+                "quantity": quantity,
+                "unit": unit,
+                "price_cents": price_cents,
                 "ocr_confidence": round(min(scores), 4) if scores else None,
                 "source_rows": sources,
                 "source_text": source_text,

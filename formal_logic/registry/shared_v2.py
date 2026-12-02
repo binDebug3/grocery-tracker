@@ -1,0 +1,809 @@
+"""Model receipt extraction independently against saved OCR evidence.
+
+The stages mirror the current heuristic parser for offline comparison.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from itertools import pairwise
+from typing import Any, Literal
+
+from . import reams_v1, smiths_v1, walmart_v1
+
+TOTAL_LABEL = re.compile(
+    r"(?:(?:GRAND\s+)?TOTAL(?:\s+DUE)?|\*{2,}\s*BALANCE)[ :]*", re.IGNORECASE
+)
+AMOUNT_PREFIX = r"(?:^|\s|(?<=:))\$?(\d{0,5}[.,]\d{2})"
+AMOUNT = re.compile(AMOUNT_PREFIX + r"\s*[A-Z]?$", re.IGNORECASE)
+DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
+ADDRESS = re.compile(
+    r"^(?:\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b"
+    r"|\d{1,6}\s+(?:[NSEW]|NORTH|SOUTH|EAST|WEST)\s+\d{1,6}"
+    r"\s+(?:[NSEW]|NORTH|SOUTH|EAST|WEST)$)",
+    re.IGNORECASE,
+)
+CITY_STATE = re.compile(
+    r"^([A-Z0 .'-]+),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?$", re.IGNORECASE
+)
+EXCLUDE = re.compile(
+    r"\b(?:SUBTOTAL|TOTAL|TAX|BALANCE|CHANGE|CASH|CREDIT|DEBIT|VISA|"
+    r"MASTERCARD|DISCOVER|AMEX|PAYMENT|TENDER|SAVINGS|DISCOUNT|COUPON|"
+    r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY|YOU\s+SAVED)\b",
+    re.IGNORECASE,
+)
+ITEM_CODE = re.compile(r"(?<!\d)\d{11,14}F?\b")
+WEIGHT_UNIT = r"(?:[l1]bs?|pounds?|kg|kilograms?|g|grams?|oz|ounces?)"
+SPLIT_WEIGHT = re.compile(
+    rf"(?<!\w)(?P<quantity>\d{{1,6}}(?:[.,]\d{{1,4}})?)\s*(?P<unit>{WEIGHT_UNIT})"
+    rf"\s*(?:@|\bAT\b|0)\s*\$?(?P<rate>\d{{0,5}}[.,]\d{{2}})"
+    rf"\s*(?:/\s*|PER\s+)(?P<rate_unit>{WEIGHT_UNIT})\s*$",
+    re.IGNORECASE,
+)
+WALMART_WEIGHT = re.compile(
+    rf"(?<!\w)(?P<quantity>\d{{1,6}}[.,]\d{{1,4}})\s*(?P<unit>{WEIGHT_UNIT})\.?"
+    rf"\s*@\s*(?P<rate_quantity>\d{{1,6}}[.,]\d{{1,4}})\s*"
+    rf"(?P<rate_unit>{WEIGHT_UNIT})\.?\s*/\s*\$?(?P<rate>\d{{0,5}}[.,]\d{{2}})$",
+    re.IGNORECASE,
+)
+BARE_POUND_WEIGHT = re.compile(
+    r"(?P<quantity>\d+[.,]\d+)\s+(?P<unit>[l1]bs?)", re.IGNORECASE
+)
+WEIGHT_UNITS = {
+    "1b": "lb",
+    "lb": "lb",
+    "lbs": "lb",
+    "1bs": "lb",
+    "pound": "lb",
+    "pounds": "lb",
+    "oz": "oz",
+    "ounce": "oz",
+    "ounces": "oz",
+    "kg": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
+    "g": "g",
+    "gram": "g",
+    "grams": "g",
+}
+
+Store = Literal["walmart", "reams", "smiths"]
+
+
+def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
+    """Return a normalized unit and a weight supported by the line price.
+
+    Parameters
+    ----------
+    detail : re.Match[str]
+        Explicit quantity, unit, and rate printed on the receipt.
+    price_cents : int
+        Printed extended price for the item.
+
+    Returns
+    -------
+    tuple[str, str]
+        Quantity text, or an empty value requiring review, and its unit.
+    """
+    quantity = detail["quantity"].replace(",", ".")
+    unit = WEIGHT_UNITS[detail["unit"].lower()]
+    groups = detail.groupdict()
+    if Decimal(quantity) <= 0:
+        return "", unit
+    if "rate" in groups:
+        rate_unit = WEIGHT_UNITS[detail["rate_unit"].lower()]
+        rate_cents = _cents(detail["rate"])
+        basis = Decimal(groups.get("rate_quantity", "1").replace(",", "."))
+        if unit != rate_unit or basis <= 0:
+            return "", unit
+        expected = (Decimal(quantity) * rate_cents / basis).quantize(
+            Decimal(1), ROUND_HALF_UP
+        )
+        if abs(expected - price_cents) > 1:
+            return "", unit
+    return quantity, unit
+
+
+def evaluate(lines: list[dict[str, Any]], store: Store) -> dict[str, Any]:
+    """Suggest receipt fields from OCR without asserting purchase facts.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR lines in reading order, with optional boxes and confidence.
+    store : Store
+        Store profile selected by the evaluator.
+
+    Returns
+    -------
+    dict[str, Any]
+        Editable header and item suggestions with parser provenance.
+    """
+    texts = [str(line.get("text", "")).strip() for line in lines]
+    source_indexes = [index for index, text in enumerate(texts) if text]
+    texts = [texts[index] for index in source_indexes]
+    rows = _group_rows(lines)
+    result: dict[str, Any] = {
+        "merchant": "",
+        "purchased_at": "",
+        "street": "",
+        "city": "",
+        "state": "",
+        "zip_code": "",
+        "subtotal_cents": None,
+        "tax_cents": None,
+        "total_cents": None,
+        "items": [],
+    }
+    if not texts:
+        return result
+    _read_header(texts, store, result)
+    _read_summary(lines, texts, rows, result)
+    _read_items(lines, texts, source_indexes, rows, store, result)
+    _choose_total(texts, rows, result)
+    return result
+
+
+def _read_header(texts: list[str], store: Store, result: dict[str, Any]) -> None:
+    """Set merchant, date, and address from nonempty OCR fragments.
+
+    Parameters
+    ----------
+    texts : list[str]
+        OCR fragments in source order.
+    store : Store
+        Selected merchant profile.
+    result : dict[str, Any]
+        Receipt fields updated in place.
+    """
+    result["merchant"] = next(
+        (
+            text[:200]
+            for text in texts[:8]
+            if not re.search(r"SURVEY|FEEDBACK|THANK|ID\s*#|^\d", text, re.IGNORECASE)
+        ),
+        texts[0][:200],
+    )
+    reams_header = next(
+        (text for text in texts[:8] if reams_v1.HEADER.fullmatch(text)),
+        None,
+    )
+    if store == "reams" and reams_header:
+        result["merchant"] = reams_header
+    if store == "smiths" and smiths_v1.SMITHS_HEADER.fullmatch(result["merchant"]):
+        result["merchant"] = "Smith's"
+    for text in texts:
+        date = DATE.search(text)
+        if date and not result["purchased_at"]:
+            try:
+                month, day, year = (int(part) for part in date.groups())
+                year += 2000 if year < 100 else 0
+                result["purchased_at"] = datetime(year, month, day).date().isoformat()
+            except ValueError:
+                pass
+        address = re.sub(r"\bBIVD\.?$", "Blvd.", text, flags=re.IGNORECASE)
+        if ADDRESS.search(address) and not result["street"]:
+            result["street"] = address[:200]
+        location = CITY_STATE.match(text)
+        if location and not result["city"]:
+            result["city"], result["state"], result["zip_code"] = location.groups()
+            result["city"] = result["city"].replace("0", "O").strip()
+    for text, following in pairwise(texts[:12]):
+        joined = f"{text} {following}"
+        if not result["street"] and ADDRESS.fullmatch(joined):
+            result["street"] = joined[:200]
+        if not result["city"] and re.match(
+            r"[A-Z]{2}\s+\d{5}", following, re.IGNORECASE
+        ):
+            location = CITY_STATE.fullmatch(joined)
+            if location:
+                city, result["state"], result["zip_code"] = location.groups()
+                result["city"] = city.replace("0", "O").strip()
+
+
+def _read_summary(
+    lines: list[dict[str, Any]],
+    texts: list[str],
+    rows: list[tuple[str, float | None]],
+    result: dict[str, Any],
+) -> None:
+    """Set summary candidates from grouped, adjacent, and positioned text.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        Original OCR boxes.
+    texts : list[str]
+        Nonempty OCR fragments in source order.
+    rows : list[tuple[str, float or None]]
+        Reconstructed text rows and confidence.
+    result : dict[str, Any]
+        Receipt fields updated in place.
+    """
+    tax_amounts: list[int] = []
+    for text, _ in rows:
+        amount = AMOUNT.search(text)
+        if not amount:
+            continue
+        if re.search(r"\bSUBTOTAL\b", text, re.IGNORECASE):
+            result["subtotal_cents"] = _cents(amount.group(1))
+        elif re.search(r"\b(?:SALES\s+TAX|TAX)\b", text, re.IGNORECASE):
+            tax_amounts.append(_cents(amount.group(1)))
+        if TOTAL_LABEL.fullmatch(text[: amount.start()]):
+            result["total_cents"] = _cents(amount.group(1))
+    if not tax_amounts:
+        for label, value in pairwise(texts):
+            amount = AMOUNT.fullmatch(value)
+            if amount and re.fullmatch(r"(?:SALES\s+)?TAX:?", label, re.IGNORECASE):
+                tax_amounts.append(_cents(amount.group(1)))
+    if tax_amounts:
+        result["tax_cents"] = sum(tax_amounts)
+    result.update(_positioned_summary(lines))
+
+
+def _read_items(
+    lines: list[dict[str, Any]],
+    texts: list[str],
+    source_indexes: list[int],
+    rows: list[tuple[str, float | None]],
+    store: Store,
+    result: dict[str, Any],
+) -> None:
+    """Set item candidates and apply reconciled split-row recovery.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        Original OCR boxes.
+    texts : list[str]
+        Nonempty OCR fragments in source order.
+    source_indexes : list[int]
+        Original indexes of those fragments.
+    rows : list[tuple[str, float or None]]
+        Reconstructed text rows and confidence.
+    store : Store
+        Selected merchant profile.
+    result : dict[str, Any]
+        Receipt fields updated in place.
+    """
+    smiths = store == "smiths" and bool(
+        smiths_v1.SMITHS_HEADER.fullmatch(result["merchant"])
+    )
+    item_amount = smiths_v1.SMITHS_AMOUNT if smiths else AMOUNT
+    first_purchase = 0
+    for index, (text, _) in enumerate(rows):
+        amount = item_amount.search(text)
+        if amount and not EXCLUDE.search(text):
+            detail = text[: amount.start()]
+            needs_previous = (
+                not detail
+                or walmart_v1.QUANTITY_DETAIL.fullmatch(detail)
+                or SPLIT_WEIGHT.fullmatch(detail.strip())
+                or WALMART_WEIGHT.fullmatch(detail.strip())
+                or BARE_POUND_WEIGHT.fullmatch(detail.strip())
+            )
+            first_purchase = max(0, index - 1) if needs_previous else index
+            if first_purchase and (
+                SPLIT_WEIGHT.fullmatch(rows[first_purchase][0])
+                or WALMART_WEIGHT.fullmatch(rows[first_purchase][0])
+            ):
+                first_purchase -= 1
+            if smiths and first_purchase and rows[first_purchase][0].upper() == "FV":
+                first_purchase -= 1
+            break
+    pending_name = ""
+    pending_code = ""
+    pending_confidence: float | None = None
+    pending_row = -1
+    pending_weight: re.Match[str] | None = None
+    for row_index in range(first_purchase, len(rows)):
+        text, row_confidence = rows[row_index]
+        if re.match(
+            r"(?:SUBTOTAL|(?:GRAND\s+)?TOTAL|TENDER|PAYMENT|\*{2,}\s*BALANCE)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            break
+        amount = item_amount.search(text)
+        detail_weight = SPLIT_WEIGHT.fullmatch(text) or WALMART_WEIGHT.fullmatch(text)
+        if detail_weight:
+            if result["items"]:
+                previous = result["items"][-1]
+                if (
+                    previous["unit"] == "each"
+                    and previous["quantity"] == "1"
+                    and previous["source_rows"][-1] == row_index - 1
+                ):
+                    previous["quantity"], previous["unit"] = matched_weight(
+                        detail_weight, previous["price_cents"]
+                    )
+                    previous["source_rows"].append(row_index)
+                    previous["source_text"].append(text)
+                    continue
+            if pending_row == row_index - 1:
+                pending_weight = detail_weight
+            continue
+        if not amount:
+            if smiths and text.upper() in smiths_v1.SMITHS_MARKERS:
+                continue
+            code_match = ITEM_CODE.search(text)
+            candidate = ITEM_CODE.sub("", text).strip()
+            candidate = re.sub(r"(?:^|\s+)F{1,3}$", "", candidate).strip()
+            if re.search(r"[A-Z]", candidate, re.IGNORECASE) and not EXCLUDE.search(
+                candidate
+            ):
+                pending_name = candidate
+                pending_code = code_match.group().rstrip("F") if code_match else ""
+                pending_confidence = row_confidence
+                pending_row = row_index
+                pending_weight = None
+            continue
+        if EXCLUDE.search(text) or DATE.search(text):
+            continue
+        name = text[: amount.start()].strip(" .:-$")
+        code_match = ITEM_CODE.search(name)
+        item_code = code_match.group().rstrip("F") if code_match else ""
+        name = ITEM_CODE.sub("", name).strip()
+        name = re.sub(r"(?:^|\s+)F{1,3}$", "", name).strip()
+        quantity = "1"
+        unit = "each"
+        inline_weight = SPLIT_WEIGHT.search(name) or WALMART_WEIGHT.search(name)
+        if not inline_weight and pending_row == row_index - 1:
+            inline_weight = BARE_POUND_WEIGHT.fullmatch(name)
+        if inline_weight:
+            name = name[: inline_weight.start()].strip()
+        weight = inline_weight or (
+            pending_weight if pending_row == row_index - 2 else None
+        )
+        count = walmart_v1.QUANTITY_DETAIL.fullmatch(name)
+        adjacent_item = pending_row == row_index - 1
+        smiths_price = smiths and smiths_v1.follows_item(
+            pending_row, row_index, rows[row_index - 1][0]
+        )
+        standalone_price = item_amount.fullmatch(text) is not None
+        if count and not (pending_code and adjacent_item):
+            continue
+        if standalone_price and not (
+            smiths_price
+            or (pending_code and adjacent_item)
+            or (weight and pending_name)
+        ):
+            continue
+        uses_pending = bool(
+            pending_name
+            and (count or standalone_price or (weight and not name and adjacent_item))
+        )
+        if uses_pending:
+            name = pending_name
+            item_code = pending_code
+            if count:
+                quantity = count.group(1)
+            if pending_confidence is not None:
+                row_confidence = (
+                    min(row_confidence, pending_confidence)
+                    if row_confidence is not None
+                    else pending_confidence
+                )
+        if not name or not re.search(r"[A-Z]", name, re.IGNORECASE):
+            continue
+        price_cents = _cents(amount.group(1))
+        if weight and (inline_weight or uses_pending):
+            quantity, unit = matched_weight(weight, price_cents)
+        sources = (
+            list(range(pending_row, row_index + 1)) if uses_pending else [row_index]
+        )
+        result["items"].append(
+            {
+                "raw_name": name[:200],
+                "item_code": item_code,
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": quantity,
+                "unit": unit,
+                "price_cents": price_cents,
+                "ocr_confidence": row_confidence,
+                "source_rows": sources,
+                "source_text": [rows[index][0] for index in sources],
+            }
+        )
+        pending_name = ""
+        pending_code = ""
+        pending_confidence = None
+        pending_row = -1
+        pending_weight = None
+    missing = _unpriced_coded_items(texts, result["items"])
+    for item in [*missing, *result["items"]]:
+        name = str(item["raw_name"]).casefold()
+        item["ocr_order"] = next(
+            (index for index, text in enumerate(texts) if name in text.casefold()),
+            len(texts),
+        )
+    result["items"] = sorted(
+        [*missing, *result["items"]], key=lambda item: item["ocr_order"]
+    )
+    split_summary = reams_v1.SPLIT_SUMMARY.search("\n".join(texts))
+    if split_summary:
+        subtotal, tax, total = map(_cents, split_summary.groups())
+        if subtotal + tax == total:
+            baseline_total = sum(item["price_cents"] or 0 for item in result["items"])
+            if baseline_total != subtotal:
+                items = _split_priced_items(lines, texts, source_indexes)
+                if items and sum(item["price_cents"] for item in items) == subtotal:
+                    result.update(
+                        items=items,
+                        subtotal_cents=subtotal,
+                        tax_cents=tax,
+                        total_cents=total,
+                    )
+
+
+def _choose_total(
+    texts: list[str],
+    rows: list[tuple[str, float | None]],
+    result: dict[str, Any],
+) -> None:
+    """Resolve a missing or implausibly low total from printed candidates.
+
+    Parameters
+    ----------
+    texts : list[str]
+        Nonempty OCR fragments in source order.
+    rows : list[tuple[str, float or None]]
+        Reconstructed text rows and confidence.
+    result : dict[str, Any]
+        Receipt fields updated in place.
+    """
+    item_sum = sum(item["price_cents"] or 0 for item in result["items"])
+    if result["total_cents"] is None or result["total_cents"] < item_sum:
+        candidates = _printed_totals(texts) | _printed_totals(
+            [text for text, _ in rows]
+        )
+        viable = {value for value in candidates if value >= item_sum}
+        tax = result["tax_cents"]
+        if tax is not None and item_sum + tax in viable:
+            result["total_cents"] = item_sum + tax
+        elif len(viable) == 1:
+            result["total_cents"] = viable.pop()
+
+
+def _printed_totals(texts: list[str]) -> set[int]:
+    """Find prices printed alongside or immediately after explicit total labels.
+
+    Parameters
+    ----------
+    texts : list[str]
+        OCR fragments or grouped rows in reading order.
+
+    Returns
+    -------
+    set[int]
+        Candidate printed totals in cents.
+    """
+    totals = set()
+    for index, text in enumerate(texts):
+        amount = AMOUNT.search(text)
+        if amount and TOTAL_LABEL.fullmatch(text[: amount.start()]):
+            totals.add(_cents(amount.group(1)))
+        elif TOTAL_LABEL.fullmatch(text) and index + 1 < len(texts):
+            following = AMOUNT.fullmatch(texts[index + 1])
+            if following:
+                totals.add(_cents(following.group(1)))
+    return totals
+
+
+def _split_priced_items(
+    lines: list[dict[str, Any]], texts: list[str], source_indexes: list[int]
+) -> list[dict[str, Any]]:
+    """Pair standalone flagged prices with adjacent names and product codes.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        Original OCR lines with optional confidence scores.
+    texts : list[str]
+        Nonempty OCR text fragments in reading order.
+    source_indexes : list[int]
+        Original OCR line index of each text fragment.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Candidate items for validation against the printed subtotal.
+    """
+    items: list[dict[str, Any]] = []
+    used_prices: set[int] = set()
+    for index, text in enumerate(texts):
+        if re.match(r"SUBTOTAL\b", text, re.IGNORECASE):
+            break
+        code = reams_v1.SPLIT_CODE.fullmatch(text)
+        if code is None or index < 2:
+            continue
+        weight = SPLIT_WEIGHT.fullmatch(code[2] or "")
+        if code[2] and not weight:
+            continue
+        price_index, name_index = index - 1, index - 2
+        price = reams_v1.SPLIT_PRICE.fullmatch(texts[price_index])
+        if price is None:
+            price_index, name_index = name_index, price_index
+            price = reams_v1.SPLIT_PRICE.fullmatch(texts[price_index])
+        name = texts[name_index]
+        if (
+            price is None
+            or price_index in used_prices
+            or EXCLUDE.search(name)
+            or not re.search(r"[A-Za-z]", name)
+            or reams_v1.SPLIT_CODE.fullmatch(name)
+            or AMOUNT.search(name)
+            or reams_v1.SPLIT_PRICE.fullmatch(name)
+        ):
+            continue
+        used_prices.add(price_index)
+        source_text = texts[index - 2 : index + 1]
+        sources = source_indexes[index - 2 : index + 1]
+        if not weight and index + 1 < len(texts):
+            weight = SPLIT_WEIGHT.fullmatch(texts[index + 1])
+            if weight:
+                sources.append(source_indexes[index + 1])
+                source_text.append(texts[index + 1])
+        scores = [
+            score
+            for source in sources
+            if isinstance(score := lines[source].get("confidence"), (int, float))
+            and not isinstance(score, bool)
+            and 0 <= score <= 1
+        ]
+        price_cents = _cents(price[1])
+        quantity, unit = (
+            matched_weight(weight, price_cents) if weight else ("1", "each")
+        )
+        items.append(
+            {
+                "raw_name": name[:200],
+                "item_code": code[1],
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": quantity,
+                "unit": unit,
+                "price_cents": price_cents,
+                "ocr_confidence": round(min(scores), 4) if scores else None,
+                "source_rows": sources,
+                "source_text": source_text,
+                "ocr_order": name_index,
+            }
+        )
+    return items
+
+
+def _positioned_summary(lines: list[dict[str, Any]]) -> dict[str, int]:
+    """Recover summary amounts from OCR boxes with staggered label rows.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR text boxes with optional positions.
+
+    Returns
+    -------
+    dict[str, int]
+        Values supported by nearby boxes and, when possible, arithmetic.
+    """
+    labels: list[tuple[float, float, str]] = []
+    amounts: list[tuple[float, float, int]] = []
+    for line in lines:
+        box = line.get("box")
+        if not isinstance(box, list) or not box:
+            continue
+        try:
+            x = min(float(point[0]) for point in box)
+            y = sum(float(point[1]) for point in box) / len(box)
+        except (IndexError, TypeError, ValueError):
+            continue
+        text = str(line.get("text", "")).strip()
+        label = re.fullmatch(r"SUBTOTAL|TAX\d*|TOTAL(?:\s+DUE)?", text, re.IGNORECASE)
+        if label:
+            labels.append((y, x, label.group().upper()))
+            continue
+        amount = AMOUNT.fullmatch(text)
+        if amount:
+            amounts.append((y, x, _cents(amount.group(1))))
+    totals = [label for label in labels if label[2].startswith("TOTAL")]
+    if not totals:
+        return {}
+    total_label = max(totals)
+    nearby = [
+        amount
+        for amount in amounts
+        if amount[1] > total_label[1] + 80 and abs(amount[0] - total_label[0]) <= 30
+    ]
+    result: dict[str, int] = {}
+    if nearby:
+        result["total_cents"] = min(
+            nearby, key=lambda amount: abs(amount[0] - total_label[0])
+        )[2]
+    subtotals = [label for label in labels if label[2] == "SUBTOTAL"]
+    if not subtotals or "total_cents" not in result:
+        return result
+    subtotal_label = max(
+        (label for label in subtotals if label[0] < total_label[0]),
+        default=None,
+    )
+    if subtotal_label is None:
+        return result
+    taxes = sorted(
+        label
+        for label in labels
+        if label[2].startswith("TAX") and subtotal_label[0] < label[0] < total_label[0]
+    )
+    summary_amounts = sorted(
+        amount
+        for amount in amounts
+        if subtotal_label[0] - 100 <= amount[0] <= total_label[0] + 55
+        and amount[1]
+        > max(label[1] for label in [subtotal_label, *taxes, total_label]) + 80
+    )
+    width = len(taxes) + 2
+    for start in range(len(summary_amounts) - width + 1):
+        values = [amount[2] for amount in summary_amounts[start : start + width]]
+        if values[-1] == result["total_cents"] and sum(values[:-1]) == values[-1]:
+            result["subtotal_cents"] = values[0]
+            if taxes:
+                result["tax_cents"] = sum(values[1:-1])
+            break
+    return result
+
+
+def _unpriced_coded_items(
+    texts: list[str], parsed_items: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Surface named coded items whose price could not be read safely.
+
+    Parameters
+    ----------
+    texts : list[str]
+        OCR lines in reading order.
+    parsed_items : list[dict[str, Any]]
+        Items already paired with prices.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Additional review items with blank prices.
+    """
+    known_codes = {item["item_code"] for item in parsed_items if item["item_code"]}
+    known_names = {item["raw_name"].casefold() for item in parsed_items}
+    missing: list[dict[str, Any]] = []
+    for index, text in enumerate(texts):
+        if re.search(r"\b(?:SUBTOTAL|TOTAL)\b", text, re.IGNORECASE):
+            break
+        name = text
+        source_text = [text]
+        normalized = re.sub(r"\s+F$", "F", text)
+        inline_code = ITEM_CODE.search(normalized)
+        code_match: re.Match[str] | None
+        if inline_code and inline_code.end() == len(normalized):
+            name = text[: inline_code.start()].strip()
+            code_match = inline_code
+        elif index + 1 < len(texts):
+            following = texts[index + 1]
+            code_match = ITEM_CODE.fullmatch(re.sub(r"\s+F$", "F", following))
+            source_text.append(following)
+        else:
+            continue
+        if (
+            code_match is None
+            or AMOUNT.search(name)
+            or EXCLUDE.search(name)
+            or name.casefold() in known_names
+            or name.casefold() in {"great value", "walmart"}
+            or len(re.sub(r"[^A-Za-z]", "", name)) < 4
+        ):
+            continue
+        code = code_match.group().rstrip("F")
+        if code in known_codes:
+            continue
+        missing.append(
+            {
+                "raw_name": name[:200],
+                "item_code": code,
+                "name": name[:200],
+                "category": "Uncategorized",
+                "quantity": "1",
+                "unit": "each",
+                "price_cents": None,
+                "ocr_confidence": None,
+                "needs_price": True,
+                "source_rows": list(range(index, index + len(source_text))),
+                "source_text": source_text,
+            }
+        )
+        known_codes.add(code)
+    return missing
+
+
+def _group_rows(lines: list[dict[str, Any]]) -> list[tuple[str, float | None]]:
+    """Join OCR boxes printed on the same horizontal receipt row.
+
+    Parameters
+    ----------
+    lines : list[dict[str, Any]]
+        OCR boxes with optional four-point positions.
+
+    Returns
+    -------
+    list[tuple[str, float | None]]
+        Text rows and their lowest available OCR score in reading order.
+    """
+    positioned: list[tuple[float, float, str, float | None]] = []
+    heights: list[float] = []
+    unpositioned: list[tuple[str, float | None]] = []
+    for line in lines:
+        value = str(line.get("text", "")).strip()
+        if not value:
+            continue
+        score_value = line.get("confidence")
+        score = (
+            round(float(score_value), 4)
+            if isinstance(score_value, (int, float))
+            and not isinstance(score_value, bool)
+            and 0 <= score_value <= 1
+            else None
+        )
+        box = line.get("box")
+        if not isinstance(box, list) or not box:
+            unpositioned.append((value, score))
+            continue
+        try:
+            y = sum(float(point[1]) for point in box) / len(box)
+            x = min(float(point[0]) for point in box)
+            height = max(float(point[1]) for point in box) - min(
+                float(point[1]) for point in box
+            )
+        except (IndexError, TypeError, ValueError):
+            unpositioned.append((value, score))
+            continue
+        positioned.append((y, x, value, score))
+        if height > 0:
+            heights.append(height)
+    if not positioned:
+        return unpositioned
+    positioned.sort()
+    heights.sort()
+    row_tolerance = (
+        min(24.0, max(8.0, heights[len(heights) // 2] * 0.65)) if heights else 24.0
+    )
+    groups: list[list[tuple[float, float, str, float | None]]] = []
+    for entry in positioned:
+        if not groups or entry[0] - groups[-1][0][0] > row_tolerance:
+            groups.append([entry])
+        else:
+            groups[-1].append(entry)
+    rows = []
+    for group in groups:
+        ordered = sorted(group, key=lambda item: item[1])
+        scores = [score for _, _, _, score in ordered if score is not None]
+        rows.append(
+            (
+                " ".join(value for _, _, value, _ in ordered),
+                min(scores) if scores else None,
+            )
+        )
+    return rows + unpositioned
+
+
+def _cents(value: str) -> int:
+    """Convert a printed decimal amount to integer cents.
+
+    Parameters
+    ----------
+    value : str
+        Amount with a period or comma decimal separator.
+
+    Returns
+    -------
+    int
+        Amount in cents.
+    """
+    whole, fraction = re.split(r"[.,]", value)
+    return int(whole or "0") * 100 + int(fraction)
