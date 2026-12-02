@@ -17,6 +17,51 @@ Run these from the repository root on VM 101. Before startup, confirm the Authen
 The start command replaces the current grocery container and adds three internal containers. `down` preserves both named volumes; do not use `down -v`. To roll back this OCR deployment, restore the previous Compose and app revision, start the web app and proxy, and verify login and manual review. The added OCR table is ignored by the previous app revision; preserve both volumes and their backup archives for recovery. Do not delete Temporal's volume merely because the previous revision does not use it.
 
 
+## Configure federated sign-in
+
+### Add a sign-in choice to an existing Authentik installation
+
+Keep the Grocery Tracker provider, issuer, client, callback, and admin subject
+in place. Add an upstream source such as [Google](https://docs.goauthentik.io/users-sources/sources/social-logins/google/)
+or [GitHub](https://docs.goauthentik.io/users-sources/sources/social-logins/github/)
+in Authentik. Expose it in the intended authentication flow and retain the
+Grocery Tracker application’s user or group policy. Verify the flow on a
+test account first. Link any new sign-in method to the existing Authentik
+account through its [connected services](https://docs.goauthentik.io/users-sources/user/user-interface/#connected-services).
+Tracker membership and admin access follow the issuer’s stable `sub`. Use
+a fresh database or plan an explicit identity migration when changing the
+issuer for an existing installation.
+
+After authorization, verify the original sign-in and the new method from
+separate private browser sessions. An owner and a member should each see
+the same trackers and permissions through both methods. Check that an
+unassigned identity cannot open a protected receipt or its photo. To roll
+back a new sign-in choice, remove it from the authentication flow and
+recheck the original method.
+
+### Use a different OIDC issuer on a fresh installation
+
+1. Register a confidential Authorization Code client with PKCE S256 at the
+   [OIDC provider](https://oauth2-proxy.github.io/oauth2-proxy/configuration/providers/openid_connect/).
+   Register the exact HTTPS callback on your public-facing proxy, such as
+   `https://grocery.example.org/oauth2/callback`. The ID token must supply
+   a stable `sub` and the account’s `email`.
+2. Set `GROCERY_OIDC_ISSUER` to the discovery document’s issuer,
+   `GROCERY_OIDC_REDIRECT_URL` to the registered callback, and set the client
+   credentials and cookie secret in the deployment’s protected `.env`.
+   Set `GROCERY_ADMIN_SUBJECT` to the intended admin’s subject for that client.
+3. Set `GROCERY_BIND_IP` to the Docker host address used by the reverse
+   proxy. `GROCERY_CADDY_IP` is the address of that trusted TLS reverse proxy.
+   Restrict access to the published port to that proxy. Configure the
+   identity provider’s application access policy. If appropriate, set
+   `GROCERY_OIDC_EMAIL_DOMAINS` to a comma-separated allowlist.
+   [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/#environment-variables)
+4. From the service directory, validate with
+   `sudo docker compose -f compose.yml config -q`. After authorized startup,
+   check that an unsigned request redirects to the expected issuer and that
+   the intended admin can see the first tracker. Confirm an authorized member
+   can open an invited tracker and an unassigned account cannot read its data.
+
 ## First shared-tracker cutover
 
 1. Verify the intended owner's OIDC `sub` for the Grocery Tracker provider

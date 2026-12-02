@@ -57,10 +57,9 @@ theme by default, with Light and Dark overrides saved in the current browser.
 The global admin sees all trackers in the switcher.
 
 Share the one-time invitation link with the intended recipient. It expires
-after seven days and must be accepted using the matching Authentik email. If
+after seven days and must be accepted using the matching sign-in email. If
 the sign-in round trip drops the invitation, sign in and reopen the original
-link. Every recipient needs access to the private site and the Authentik
-application. See [commands](COMMANDS.md) for the first tracker migration.
+link. Every recipient needs access to the private site and its identity provider application. See [commands](COMMANDS.md) for the first tracker migration.
 
 ## Run locally
 
@@ -72,7 +71,13 @@ Set `GROCERY_DATA_DIR` to put the SQLite prototype database and images outside t
 
 ## Run with Docker
 
-The Docker setup uses OAuth2 Proxy and Authentik before any network access. Create the Authentik application **Grocery Tracker** with slug `grocery-tracker`, an OAuth2/OpenID confidential provider using authorization code with PKCE S256, and the exact redirect URI `https://grocery.stewfam.net/oauth2/callback`. Bind only intended users or groups. The expected issuer is `https://sso.stewfam.net/application/o/grocery-tracker/`. The [environment template](.env.example) and [commands](COMMANDS.md) cover local credentials and startup.
+Docker uses OAuth2 Proxy with one OpenID Connect (OIDC) issuer. The
+Stewfam deployment uses Authentik. To offer choices such as Google or GitHub,
+add them through the identity provider. For a fresh installation, register
+an HTTPS callback on your own hostname and configure your issuer and
+client. See [federated sign-in setup](COMMANDS.md#configure-federated-sign-in).
+
+For Stewfam, keep the existing Authentik configuration. Create the Authentik application **Grocery Tracker** with slug `grocery-tracker`, an OAuth2/OpenID confidential provider using authorization code with PKCE S256, and the exact redirect URI `https://grocery.stewfam.net/oauth2/callback`. Bind only intended users or groups. The expected issuer is `https://sso.stewfam.net/application/o/grocery-tracker/`. The [environment template](.env.example) and [commands](COMMANDS.md) cover local credentials and startup.
 
 The app container has no host port. OAuth2 Proxy is the only published service, on VM 101's LAN address and port 8877. Caddy on CT 200 must proxy `grocery.stewfam.net` to that port, and VM 101's Docker firewall must allow only CT 200 to reach it. Keep Caddy's private tailnet listener policy; DNS alone does not restrict access. The `grocery_data` volume contains SQLite and images; preserve it when rebuilding or stopping the container. This volume is separate from any data used by a direct `python app.py` run.
 
