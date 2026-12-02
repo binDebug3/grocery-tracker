@@ -463,3 +463,21 @@
 #merge-suggestion-list .fine-print { display: block; margin: 5px 0 8px; }
 #merge-suggestion-list .plain-link { margin-inline-start: 8px; }
 #merge-items label[hidden] { display: none; }
+
+.duplicate-review {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid light-dark(#e7cd90, #735c35);
+  border-radius: 10px;
+  background: light-dark(#fff5dc, #352a19);
+  color: light-dark(#594519, #ffe4aa);
+}
+.duplicate-review p { margin: 6px 0 10px; font-size: 13px; }
+.duplicate-review .plain-link, #open-matching-receipt { margin-inline-start: 8px; }
+#duplicate-comparison { width: min(780px, calc(100% - 24px)); }
+#duplicate-match-picker[hidden], #keep-duplicate-inline[hidden] { display: none; }
+.duplicate-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-block: 12px; }
+.duplicate-sides figure { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.duplicate-sides figcaption span { display: block; margin-bottom: 5px; }
+.duplicate-sides img { display: block; width: 100%; max-height: 52vh; object-fit: contain; object-position: top; }
+#duplicate-comparison-status:empty { display: none; }

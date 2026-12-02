@@ -68,6 +68,7 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
     clearTimeout(reviewPollTimer);
     if (aiPreview.open) aiPreview.close('cancel');
     receiptAICheck = null;
+    if (duplicateComparison.open) duplicateComparison.close();
   }
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules', settings: 'Settings'};
@@ -91,7 +92,11 @@ async function request(path, options = {}) {
   }
   const response = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...options});
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(result.error || `Request failed (${response.status})`);
+    error.details = result;
+    throw error;
+  }
   return result;
 }
 
@@ -1319,12 +1324,117 @@ async function checkReceiptWithAI(receipt) {
   if (activeReceiptCheck(check)) renderReceiptAI(check);
 }
 
+const duplicateReview = document.querySelector('#duplicate-review');
+const duplicateComparison = document.querySelector('#duplicate-comparison');
+const duplicateMatch = document.querySelector('#duplicate-match');
+const duplicateReviewReason = document.querySelector('#duplicate-review-reason');
+const duplicateComparisonStatus = document.querySelector('#duplicate-comparison-status');
+const keepDuplicateInline = document.querySelector('#keep-duplicate-inline');
+const keptReceiptPairs = new Set();
+
+function duplicatePairKey(first, second) {
+  return [first, second].sort().join(':');
+}
+
+function currentDuplicateMatches() {
+  return (currentReceipt?.duplicate_matches || []).filter(
+    match => !keptReceiptPairs.has(duplicatePairKey(currentReceipt.id, match.id))
+  );
+}
+
+function duplicateDescription(receipt) {
+  return [receipt.merchant || 'Store unknown', receipt.purchased_at || 'Date unknown', money(receipt.total_cents)].join(' · ');
+}
+
+function renderDuplicateSides() {
+  const match = currentDuplicateMatches().find(receipt => receipt.id === duplicateMatch.value);
+  if (!match) return;
+  const details = currentReceipt.status === 'confirmed' ? currentReceipt : currentReceipt.suggestions;
+  const target = document.querySelector('#duplicate-sides');
+  target.replaceChildren();
+  for (const [caption, receipt, photo] of [
+    ['Receipt in review', details, currentReceipt.receipt_image],
+    ['Matching receipt', match, match.receipt_image],
+  ]) {
+    const figure = document.createElement('figure');
+    const heading = document.createElement('figcaption');
+    heading.append(label(caption), label(duplicateDescription(receipt), 'fine-print'));
+    const image = document.createElement('img');
+    image.alt = caption;
+    image.src = `/${photo}?tracker=${encodeURIComponent(activeTracker.id)}`;
+    figure.append(heading, image);
+    target.append(figure);
+  }
+}
+
+function renderDuplicateReview() {
+  const matches = currentDuplicateMatches();
+  duplicateReview.hidden = !matches.length;
+  keepDuplicateInline.hidden = matches.length !== 1;
+  duplicateReviewReason.textContent = matches.length === 1
+    ? 'Another receipt has the same store, date, and total.'
+    : `${matches.length} receipts have the same store, date, and total.`;
+  if (duplicateComparison.open) {
+    if (matches.length) populateDuplicateComparison(matches);
+    else duplicateComparison.close();
+  }
+}
+
+function populateDuplicateComparison(matches) {
+  const selected = duplicateMatch.value;
+  duplicateMatch.replaceChildren(...matches.map((match, index) =>
+    new Option(`Receipt ${index + 1} · ${duplicateDescription(match)}`, match.id)
+  ));
+  if (matches.some(match => match.id === selected)) duplicateMatch.value = selected;
+  document.querySelector('#duplicate-match-picker').hidden = matches.length < 2;
+  renderDuplicateSides();
+}
+
+async function keepDuplicate(matchId, button, message) {
+  const id = currentReceipt?.id;
+  if (!id || !matchId || button.disabled) return;
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    await request(`/api/receipts/${id}/keep-duplicate`, {
+      method: 'POST', body: JSON.stringify({receipt_id: matchId}),
+    });
+    keptReceiptPairs.add(duplicatePairKey(id, matchId));
+    if (currentReceipt?.id === id) renderDuplicateReview();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.querySelector('#open-duplicate-comparison').addEventListener('click', () => {
+  const matches = currentDuplicateMatches();
+  if (!matches.length) return;
+  populateDuplicateComparison(matches);
+  duplicateComparisonStatus.textContent = '';
+  duplicateComparison.showModal();
+});
+document.querySelector('#close-duplicate-comparison').addEventListener('click', () => duplicateComparison.close());
+duplicateMatch.addEventListener('change', renderDuplicateSides);
+document.querySelector('#open-matching-receipt').addEventListener('click', () => {
+  duplicateComparison.close();
+  if (duplicateMatch.value) openReceipt(duplicateMatch.value);
+});
+keepDuplicateInline.addEventListener('click', event =>
+  keepDuplicate(currentDuplicateMatches()[0]?.id, event.currentTarget, duplicateReviewReason)
+);
+document.querySelector('#keep-duplicate-comparison').addEventListener('click', event =>
+  keepDuplicate(duplicateMatch.value, event.currentTarget, duplicateComparisonStatus)
+);
+
 async function pollReceipt(id) {
   if (views.review.hidden || currentReceipt?.id !== id) return;
   try {
     const updated = await request(`/api/receipts/${id}`);
     if (views.review.hidden || currentReceipt?.id !== id) return;
     currentReceipt = updated;
+    renderDuplicateReview();
     if (['complete', 'failed'].includes(updated.catalog_status)) catalogRequests.delete(id);
     renderOcr(updated);
     updateProcessingBanner(updated);
@@ -1349,6 +1459,7 @@ async function openReceipt(id, fromHistory = false) {
     const receipt = await request(`/api/receipts/${id}`);
     if (version !== receiptOpenVersion) return;
     currentReceipt = receipt;
+    renderDuplicateReview();
     manualReview = false;
     const form = document.querySelector('#review-form');
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
@@ -1613,6 +1724,16 @@ document.querySelectorAll('[data-photo-target]').forEach(input => {
     renderSelectedPhoto(target);
   });
 });
+const duplicateUploadDialog = document.querySelector('#duplicate-upload-dialog');
+
+function chooseDuplicateUpload() {
+  duplicateUploadDialog.returnValue = 'cancel';
+  duplicateUploadDialog.showModal();
+  return new Promise(resolve => {
+    duplicateUploadDialog.addEventListener('close', () => resolve(duplicateUploadDialog.returnValue), {once: true});
+  });
+}
+
 document.querySelector('#upload-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget; const message = document.querySelector('#upload-message'); const button = form.querySelector('[type=submit]');
   const receipt = selectedPhotos.receipt; const groceries = selectedPhotos.groceries;
@@ -1623,7 +1744,21 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   document.querySelector('#open-upload').disabled = true;
   document.querySelector('#home-add-receipt').disabled = true;
   try {
-    const result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null})});
+    const payload = {receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null};
+    let result;
+    try {
+      result = await request('/api/receipts', {method: 'POST', body: JSON.stringify(payload)});
+    } catch (error) {
+      if (error.details?.code !== 'duplicate_photo') throw error;
+      const choice = await chooseDuplicateUpload();
+      if (choice === 'existing') result = {id: error.details.receipt_id};
+      else if (choice === 'upload') {
+        result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({...payload, allow_duplicate: true})});
+      } else {
+        dialog.showModal();
+        return;
+      }
+    }
     form.reset(); document.querySelector('#groceries-picker').open = false;
     selectedPhotos.receipt = null; selectedPhotos.groceries = null; renderSelectedPhoto('receipt'); renderSelectedPhoto('groceries');
     await openReceipt(result.id);

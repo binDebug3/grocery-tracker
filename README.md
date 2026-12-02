@@ -16,6 +16,14 @@ review in `receipt_parse_comparisons`. Existing confirmed receipts have no
 original parser snapshot unless one was recorded, and older unconfirmed
 receipts can capture a baseline from saved OCR when first confirmed.
 
+## Duplicate receipts
+
+Uploading the same photo in a tracker offers **Open existing receipt** or
+**Upload anyway**, even if the file was renamed. After parsing, a matching
+store, purchase date, and total shows a **Possible duplicate** warning.
+**Compare receipts** shows both photos. **Keep both** saves the decision
+for that pair in the tracker.
+
 ## Optional AI assistance
 
 An instance operator can configure a chat-completions provider. A tracker

@@ -49,6 +49,12 @@
         <div id="processing-banner" class="processing-banner" role="status" hidden></div>
         <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
         <div class="review-actions"><button type="button" id="trash-receipt">Move receipt to Trash</button><button type="button" id="restore-receipt" hidden>Restore receipt</button></div>
+        <section id="duplicate-review" class="duplicate-review" aria-labelledby="duplicate-review-title" hidden>
+          <strong id="duplicate-review-title">Possible duplicate</strong>
+          <p id="duplicate-review-reason" role="status"></p>
+          <button type="button" class="secondary-button" id="open-duplicate-comparison">Compare receipts</button>
+          <button type="button" class="plain-link" id="keep-duplicate-inline">Keep both</button>
+        </section>
         <div class="review-layout">
           <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
           <form id="review-form" class="review-form">
@@ -192,6 +198,27 @@
     <div class="uncategorized-dialog-content">
       <div class="dialog-head"><h2 id="uncategorized-title">Uncategorized purchases</h2><button type="button" class="close-button" id="close-uncategorized" aria-label="Close">×</button></div>
       <p id="uncategorized-status" class="fine-print" role="status"></p><div id="uncategorized-list"></div>
+    </div>
+  </dialog>
+  <dialog id="duplicate-upload-dialog" aria-labelledby="duplicate-upload-title">
+    <form method="dialog">
+      <h2 id="duplicate-upload-title">This photo is already in this tracker</h2>
+      <button value="existing" class="primary-button" autofocus>Open existing receipt</button>
+      <button value="upload" class="secondary-button">Upload anyway</button>
+      <button value="cancel" class="plain-link">Cancel</button>
+    </form>
+  </dialog>
+  <dialog id="duplicate-comparison" aria-labelledby="duplicate-comparison-title">
+    <div class="uncategorized-dialog-content">
+      <div class="dialog-head">
+        <h2 id="duplicate-comparison-title">Compare receipts</h2>
+        <button type="button" class="close-button" id="close-duplicate-comparison" aria-label="Close">×</button>
+      </div>
+      <label id="duplicate-match-picker">Matching receipt<select id="duplicate-match"></select></label>
+      <div id="duplicate-sides" class="duplicate-sides"></div>
+      <p id="duplicate-comparison-status" role="status"></p>
+      <button type="button" class="secondary-button" id="keep-duplicate-comparison">Keep both</button>
+      <button type="button" class="plain-link" id="open-matching-receipt">Open matching receipt</button>
     </div>
   </dialog>
   <dialog id="upload-dialog" aria-labelledby="upload-title">

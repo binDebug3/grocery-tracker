@@ -54,6 +54,10 @@ row survives save and reopening, Back returns to the originating view, and
 the Insights chart opens by Category with its legend below on an iPhone.
 Check that history for one weighed item combines pounds and kilograms under
 the same per-pound price basis and shows the original quantities.
+Upload the same fixture photo twice under different filenames and choose
+**Open existing receipt**. Review a second scan with the same store, date,
+and total. Compare the photos, choose **Keep both**, and reopen the receipt
+to verify the warning stays dismissed.
 Check the dark receipt editor, category removal with both choices, category
 restoration, and tracker members in Settings. Edit and delete a fixture rule
 inline. Merge two same-unit items in Insights and verify their

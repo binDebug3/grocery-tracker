@@ -555,6 +555,10 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     return
                 if path.startswith("/api/receipts/"):
                     receipt = store.get_receipt(connection, path.split("/")[3])
+                    if receipt is not None:
+                        receipt["duplicate_matches"] = store.duplicate_receipts(
+                            connection, receipt
+                        )
                     self.send_json(
                         HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
                         receipt if receipt else {"error": "Receipt not found"},
@@ -630,14 +634,31 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 encoded = payload.get("receipt_image")
                 if not isinstance(encoded, str):
                     raise ValueError("A receipt image is required")
-                receipt_image = store.save_image(DATA_DIR, encoded)
-                grocery_image = None
                 optional = payload.get("groceries_image")
-                if optional is not None:
-                    if not isinstance(optional, str):
-                        raise ValueError("Grocery photo must be an image")
-                    grocery_image = store.save_image(DATA_DIR, optional)
+                if optional is not None and not isinstance(optional, str):
+                    raise TypeError("Grocery photo must be an image")
                 with closing(store.connect(DATA_DIR)) as connection, connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    receipt_image = store.save_image(DATA_DIR, encoded)
+                    existing = store.find_receipt_photo(
+                        connection, tracker_id, receipt_image
+                    )
+                    if existing and payload.get("allow_duplicate") is not True:
+                        connection.rollback()
+                        self.send_json(
+                            HTTPStatus.CONFLICT,
+                            {
+                                "code": "duplicate_photo",
+                                "receipt_id": existing,
+                                "error": "This photo is already in this tracker.",
+                            },
+                        )
+                        return
+                    grocery_image = (
+                        store.save_image(DATA_DIR, optional)
+                        if optional is not None
+                        else None
+                    )
                     receipt_id = store.create_receipt(
                         connection, receipt_image, grocery_image, tracker_id
                     )
@@ -660,6 +681,23 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 with closing(store.connect(DATA_DIR)) as connection, connection:
                     rule_id = store.create_rule(connection, payload, tracker_id)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
+                return
+            if path.startswith("/api/receipts/") and path.endswith("/keep-duplicate"):
+                receipt_id = path.split("/")[3]
+                other = payload.get("receipt_id")
+                if not isinstance(other, str):
+                    raise TypeError("Choose a receipt to compare")
+                with closing(store.connect(DATA_DIR)) as connection, connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    saved = store.keep_duplicate_receipts(
+                        connection, tracker_id, receipt_id, other
+                    )
+                self.send_json(
+                    HTTPStatus.OK if saved else HTTPStatus.NOT_FOUND,
+                    {"status": "kept"}
+                    if saved
+                    else {"error": "Receipt pair unavailable"},
+                )
                 return
             if path.startswith("/api/receipts/") and path.endswith("/restore"):
                 receipt_id = path.removeprefix("/api/receipts/").removesuffix(
