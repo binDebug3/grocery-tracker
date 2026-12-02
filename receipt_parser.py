@@ -6,6 +6,11 @@ import re
 from datetime import datetime
 from typing import Any
 
+TOTAL_LABEL = re.compile(r"(?:GRAND\s+)?TOTAL(?:\s+DUE)?[ :]*", re.IGNORECASE)
+QUANTITY_DETAIL = re.compile(
+    r"(\d+)\s+AT\s+\d+\s+FOR\s+\$?\d{0,5}[.,]\d{2}",
+    re.IGNORECASE,
+)
 AMOUNT = re.compile(r"(?:^|\s)\$?(\d{1,5}[.,]\d{2})\s*[A-Z]?$", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
 ADDRESS = re.compile(
@@ -20,7 +25,7 @@ CITY_STATE = re.compile(
 EXCLUDE = re.compile(
     r"\b(?:SUBTOTAL|TOTAL|TAX|BALANCE|CHANGE|CASH|CREDIT|DEBIT|VISA|"
     r"MASTERCARD|DISCOVER|AMEX|PAYMENT|TENDER|SAVINGS|DISCOUNT|COUPON|"
-    r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY)\b",
+    r"REWARDS|POINTS|PHONE|CARD|AUTH|APPROVED|ITEMS|QTY|YOU\s+SAVED)\b",
     re.IGNORECASE,
 )
 ITEM_CODE = re.compile(r"(?<!\d)\d{11,14}F?\b")
@@ -57,7 +62,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     texts = [texts[index] for index in source_indexes]
     rows = _group_rows(lines)
     result: dict[str, Any] = {
-        "parser_version": "heuristic-6",
+        "parser_version": "heuristic-7",
         "merchant": "",
         "purchased_at": "",
         "street": "",
@@ -113,18 +118,17 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             result["subtotal_cents"] = _cents(amount.group(1))
         elif re.search(r"\b(?:SALES\s+TAX|TAX)\b", text, re.IGNORECASE):
             tax_amounts.append(_cents(amount.group(1)))
-        if (
-            re.search(r"\b(?:GRAND\s+TOTAL|TOTAL\s+DUE|TOTAL)\b", text, re.IGNORECASE)
-            and "SUBTOTAL" not in text.upper()
-        ):
+        if TOTAL_LABEL.fullmatch(text[: amount.start()]):
             result["total_cents"] = _cents(amount.group(1))
     if tax_amounts:
         result["tax_cents"] = sum(tax_amounts)
     result.update(_positioned_summary(lines))
     first_purchase = 0
     for index, (text, _) in enumerate(rows):
-        if AMOUNT.search(text) and not EXCLUDE.search(text):
-            first_purchase = index
+        amount = AMOUNT.search(text)
+        if amount and not EXCLUDE.search(text):
+            is_quantity_detail = QUANTITY_DETAIL.fullmatch(text[: amount.start()])
+            first_purchase = max(0, index - 1) if is_quantity_detail else index
             break
     pending_name = ""
     pending_code = ""
@@ -132,7 +136,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     pending_row = -1
     for row_index in range(first_purchase, len(rows)):
         text, row_confidence = rows[row_index]
-        if re.search(r"\b(?:SUBTOTAL|TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE):
+        if re.match(
+            r"(?:SUBTOTAL|(?:GRAND\s+)?TOTAL|TENDER|PAYMENT)\b", text, re.IGNORECASE
+        ):
             break
         amount = AMOUNT.search(text)
         if not amount:
@@ -157,11 +163,18 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         quantity = "1"
         unit = "each"
         weight = re.match(r"^(\d+[.,]\d+)\s+[l1]b\b", name, re.IGNORECASE)
-        if weight and pending_name:
+        count = QUANTITY_DETAIL.fullmatch(name)
+        if count and not (pending_code and pending_row == row_index - 1):
+            continue
+        uses_pending = bool((weight or count) and pending_name)
+        if uses_pending:
             name = pending_name
             item_code = pending_code
-            quantity = weight.group(1).replace(",", ".")
-            unit = "lb"
+            if weight:
+                quantity = weight.group(1).replace(",", ".")
+                unit = "lb"
+            elif count:
+                quantity = count.group(1)
             if pending_confidence is not None:
                 row_confidence = (
                     min(row_confidence, pending_confidence)
@@ -181,14 +194,13 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 "price_cents": _cents(amount.group(1)),
                 "ocr_confidence": row_confidence,
                 "source_rows": [pending_row, row_index]
-                if weight and pending_row >= 0
+                if uses_pending
                 else [row_index],
-                "source_text": [rows[pending_row][0], text]
-                if weight and pending_row >= 0
-                else [text],
+                "source_text": [rows[pending_row][0], text] if uses_pending else [text],
             }
         )
         pending_name = ""
+        pending_code = ""
         pending_confidence = None
         pending_row = -1
     missing = _unpriced_coded_items(texts, result["items"])
@@ -215,7 +227,43 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
                         tax_cents=tax,
                         total_cents=total,
                     )
+    item_sum = sum(item["price_cents"] or 0 for item in result["items"])
+    if result["total_cents"] is None or result["total_cents"] < item_sum:
+        candidates = _printed_totals(texts) | _printed_totals(
+            [text for text, _ in rows]
+        )
+        viable = {value for value in candidates if value >= item_sum}
+        tax = result["tax_cents"]
+        if tax is not None and item_sum + tax in viable:
+            result["total_cents"] = item_sum + tax
+        elif len(viable) == 1:
+            result["total_cents"] = viable.pop()
     return result
+
+
+def _printed_totals(texts: list[str]) -> set[int]:
+    """Find prices printed alongside or immediately after explicit total labels.
+
+    Parameters
+    ----------
+    texts : list[str]
+        OCR fragments or grouped rows in reading order.
+
+    Returns
+    -------
+    set[int]
+        Candidate printed totals in cents.
+    """
+    totals = set()
+    for index, text in enumerate(texts):
+        amount = AMOUNT.search(text)
+        if amount and TOTAL_LABEL.fullmatch(text[: amount.start()]):
+            totals.add(_cents(amount.group(1)))
+        elif TOTAL_LABEL.fullmatch(text) and index + 1 < len(texts):
+            following = AMOUNT.fullmatch(texts[index + 1])
+            if following:
+                totals.add(_cents(following.group(1)))
+    return totals
 
 
 def _split_priced_items(

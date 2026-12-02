@@ -27,8 +27,8 @@
       </header>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
       <section id="home-view" class="view">
-        <section class="toolbar" aria-label="Trackers">
-          <label>Tracker<select id="tracker-select" disabled></select></label>
+        <section class="toolbar tracker-toolbar" aria-label="Trackers">
+          <label><span>Tracker</span><select id="tracker-select" aria-label="Tracker" disabled></select></label>
           <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
           <button type="button" class="secondary-button" id="tracker-manage" hidden>Manage tracker</button>
         </section>
@@ -58,6 +58,7 @@
       </section>
       <section id="review-view" class="view" hidden>
         <div id="processing-banner" class="processing-banner" role="status" hidden></div>
+        <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
         <div class="review-actions"><button type="button" id="trash-receipt">Move receipt to Trash</button><button type="button" id="restore-receipt" hidden>Restore receipt</button></div>
         <div class="review-layout">
           <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
@@ -122,7 +123,7 @@
         </div>
       </details>
       <span id="upload-message" role="status"></span>
-      <button type="submit" class="primary-button">Save receipt</button>
+      <button type="submit" class="primary-button">Parse receipt</button>
     </form>
   </dialog>
   <dialog id="image-dialog" aria-label="Photo viewer"><button type="button" id="close-image" aria-label="Close photo">×</button><div id="image-viewer"><img id="expanded-image" alt="Enlarged purchase photo"></div></dialog>
