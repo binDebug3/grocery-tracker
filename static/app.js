@@ -1818,7 +1818,7 @@ function trackerAction(action, payload) {
   });
 }
 
-function visitTracker(id, view = 'insights') {
+function visitTracker(id, view = 'settings') {
   if (reviewFormDirty) saveDraft(true);
   const url = new URL(location.href);
   url.searchParams.set('tracker', id);
@@ -1934,14 +1934,17 @@ async function loadAISettings() {
   const settings = await request(`/api/trackers/${activeTracker.id}/ai-settings`);
   const {enabled, preview} = aiSettingsForm.elements;
   enabled.checked = settings.enabled;
-  enabled.disabled = !settings.provider;
   preview.checked = settings.preview;
-  preview.disabled = !settings.provider;
-  aiSettingsForm.querySelector('[type="submit"]').disabled = !settings.provider;
-  aiTestButton.disabled = !settings.provider;
+  const configured = !!settings.provider;
+  aiSettingsForm.hidden = !configured && !settings.enabled;
+  aiTestButton.hidden = !configured;
+  document.querySelector('#ai-provider-setup').hidden = configured;
   document.querySelector('#ai-provider').textContent = settings.provider
     ? `${settings.provider.model} · ${settings.provider.url}`
-    : 'An instance operator can configure a local or hosted provider on the server.';
+    : 'No AI provider is configured on this server.';
+  if (!configured && settings.enabled) {
+    aiSettingsStatus.textContent = 'You can turn AI assistance off while the provider is unavailable.';
+  }
 }
 
 aiSettingsForm.addEventListener('submit', async event => {
@@ -1949,6 +1952,7 @@ aiSettingsForm.addEventListener('submit', async event => {
   const {enabled, preview} = aiSettingsForm.elements;
   try {
     await trackerAction('ai-settings', {enabled: enabled.checked, preview: preview.checked});
+    if (aiTestButton.hidden) await loadAISettings();
     mergeRevision = null;
     mergeSuggestions = [];
     aiSettingsStatus.textContent = 'AI settings saved.';
@@ -1981,7 +1985,7 @@ async function loadSettings() {
   });
   document.querySelector('#tracker-rename [name=name]').value = activeTracker.name;
   try { await loadTrackerAccess(); }
-  catch (error) { trackerMessage.textContent = error.message; }
+  catch (error) { trackerAccessMessage.textContent = error.message; }
 }
 document.querySelector('#tracker-rename').addEventListener('submit', async event => {
   event.preventDefault();
@@ -2035,8 +2039,10 @@ async function startTrackers() {
   document.querySelector('#home-add-receipt').disabled = false;
   trackerSelect.disabled = false;
   trackerSelect.value = activeTracker.id;
-  document.querySelector('#insights-trackers').append(document.querySelector('#tracker-onboarding'));
-  showView(location.hash === '#insights' ? 'insights' : 'home');
+  document.querySelector('#tracker-select-label').hidden = false;
+  views.settings.prepend(document.querySelector('#tracker-picker'));
+  const initialView = location.hash.slice(1);
+  showView(['settings', 'insights'].includes(initialView) ? initialView : 'home');
 }
 
 const themeSelect = document.querySelector('#theme-select');

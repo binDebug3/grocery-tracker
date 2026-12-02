@@ -48,7 +48,7 @@ selected tracker’s full purchase history. Tap an item to open that history.
 
 ## Shared trackers
 
-Signed-in users can create and switch trackers in Insights. Each tracker has
+Signed-in users can create and switch trackers in the Trackers tile at the top of Settings. Each tracker has
 its own receipts, photos, spending, rules, and learned corrections. In
 Settings, owners and the global admin can rename the selected tracker, view
 members and pending invitations, invite people, and remove members or revoke

@@ -28,13 +28,14 @@
       <button type="button" class="text-button" id="back-view" hidden>← Back</button>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
       <section id="home-view" class="view">
-        <div id="tracker-onboarding">
-        <section class="toolbar tracker-toolbar" aria-label="Trackers">
-          <label><span>Tracker</span><select id="tracker-select" aria-label="Tracker" disabled></select></label>
-          <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
+        <section id="tracker-picker" class="surface settings-trackers" aria-labelledby="tracker-picker-title">
+          <h2 id="tracker-picker-title">Trackers</h2>
+          <div class="tracker-picker-controls">
+            <label id="tracker-select-label" hidden>Active tracker<select id="tracker-select" disabled></select></label>
+            <button type="button" class="secondary-button" id="tracker-create">New tracker</button>
+          </div>
+          <p id="tracker-message" role="status"></p>
         </section>
-        <p id="tracker-message" role="status"></p>
-        </div>
         <button class="hero-action home-capture" id="home-add-receipt" disabled>＋ Capture a receipt</button>
         <div class="metric-grid" id="home-metrics"></div>
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
@@ -79,7 +80,6 @@
         </div>
       </section>
       <section id="insights-view" class="view" hidden>
-        <div id="insights-trackers"></div>
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
         <section class="surface coming-up" aria-labelledby="coming-up-title">
@@ -119,14 +119,22 @@
         </section>
         <section class="surface settings-ai" id="settings-ai" hidden>
           <h2>AI assistance</h2>
-          <p id="ai-provider" class="fine-print"></p>
-          <form id="ai-settings-form">
+          <p id="ai-provider" class="fine-print" role="status">Checking provider configuration…</p>
+          <details id="ai-provider-setup" hidden>
+            <summary>How to connect a provider</summary>
+            <ol>
+              <li>In the server’s protected Grocery Tracker <code>.env</code>, set <code>GROCERY_AI_API_URL</code> to the provider’s full chat-completions URL and <code>GROCERY_AI_MODEL</code> to its model name. Set <code>GROCERY_AI_API_KEY</code> if the provider requires one.</li>
+              <li>Recreate the app with the updated environment. For a provider outside the app’s internal Docker network, include <code>compose.ai.yml</code> if outbound access is approved.</li>
+              <li>Reopen Settings, select <strong>Test connection</strong>, and then enable AI assistance.</li>
+            </ol>
+          </details>
+          <form id="ai-settings-form" hidden>
             <label><input type="checkbox" name="enabled"> Enable AI receipt checks and merge suggestions</label>
             <label><input type="checkbox" name="preview" checked> Preview data before sending</label>
             <button type="submit" class="secondary-button">Save AI settings</button>
             <button type="button" class="plain-link" id="test-ai">Test connection</button>
-            <p id="ai-settings-status" role="status"></p>
           </form>
+          <p id="ai-settings-status" role="status"></p>
         </section>
         <section id="category-settings" class="surface" hidden>
           <h2>Categories</h2>
