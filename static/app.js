@@ -49,10 +49,10 @@ let currentPage = null;
 let receiptOpenVersion = 0;
 const backView = document.querySelector('#back-view');
 
-function showView(name, item = null, fromHistory = false) {
+function showView(name, item = null, fromHistory = false, allTime = false) {
   if (!activeTracker) return;
-  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item)) {
-    const page = {name, item, hasPrevious: !!currentPage};
+  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime)) {
+    const page = {name, item, allTime, hasPrevious: !!currentPage};
     if (currentPage) history.pushState(page, '');
     else history.replaceState(page, '');
     currentPage = page;
@@ -234,6 +234,7 @@ async function saveInsightItems(field, items, value) {
       if (ids.has(item.id)) item[field] = value;
     }
   }
+  if (field === 'name') renderComingUp();
 }
 
 const uncategorizedDialog = document.querySelector('#uncategorized-purchases');
@@ -422,7 +423,7 @@ function renderProductList() {
   }
 }
 
-const spendingDay = 86_400_000;
+const millisecondsPerDay = 86_400_000;
 const spendingColors = ['#28634c', '#75a77c', '#d4ae5e', '#7294ad', '#b78371', '#b8bbb0'];
 
 function rollingSpending(events, start, end) {
@@ -461,13 +462,13 @@ function renderSpendingChart() {
   const byCategory = document.querySelector('#spending-group').value === 'category';
   const period = document.querySelector('#insights-period').value;
   const now = new Date();
-  const end = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / spendingDay;
+  const end = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / millisecondsPerDay;
   const cutoff = new Date(now);
   if (period !== 'all') cutoff.setMonth(cutoff.getMonth() - Number(period));
   const events = purchases.flatMap(purchase => {
     const date = purchaseDate(purchase);
     if (!date) return [];
-    const day = Date.parse(purchase.purchased_at) / spendingDay;
+    const day = Date.parse(purchase.purchased_at) / millisecondsPerDay;
     if (day > end) return [];
     return byCategory
       ? purchase.items.map(item => ({day, group: item.category || 'Uncategorized', cents: item.price_cents}))
@@ -481,7 +482,7 @@ function renderSpendingChart() {
   }
   const start = period === 'all'
     ? Math.min(end - 7, events.reduce((first, event) => Math.min(first, event.day), end))
-    : Date.UTC(cutoff.getFullYear(), cutoff.getMonth(), cutoff.getDate()) / spendingDay;
+    : Date.UTC(cutoff.getFullYear(), cutoff.getMonth(), cutoff.getDate()) / millisecondsPerDay;
   const {names, points} = rollingSpending(events, start, end);
   const highest = points.reduce((maximum, point) => Math.max(maximum, point.total), 0);
   if (!highest) {
@@ -514,7 +515,7 @@ function renderSpendingChart() {
   marker.setAttribute('y1', '0'); marker.setAttribute('y2', '150');
   marker.classList.add('spending-marker'); svg.append(marker);
 
-  const dateLabel = day => new Date(day * spendingDay).toLocaleDateString(undefined, {
+  const dateLabel = day => new Date(day * millisecondsPerDay).toLocaleDateString(undefined, {
     month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
   });
   const scale = document.createElement('div'); scale.className = 'chart-labels';
@@ -549,6 +550,86 @@ function renderSpendingChart() {
 
 document.querySelector('#spending-group').addEventListener('change', renderSpendingChart);
 
+function median(values) {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function purchaseForecasts(groups, today) {
+  const horizon = 7;
+  const forecasts = [];
+  for (const group of groups) {
+    const days = new Set();
+    for (const {purchased_at: date} of group.observations) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const timestamp = Date.parse(date);
+      if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date) continue;
+      const day = timestamp / millisecondsPerDay;
+      if (day <= today) days.add(day);
+    }
+    const recent = [...days].sort((left, right) => left - right).slice(-7);
+    if (recent.length < 4) continue;
+
+    const gaps = recent.slice(1).map((day, index) => day - recent[index]);
+    const cadence = median(gaps);
+    const variation = median(gaps.map(gap => Math.abs(gap - cadence)));
+    if (variation > cadence / 2) continue;
+
+    const lower = Math.max(1, Math.floor(cadence - variation));
+    const upper = Math.ceil(cadence + variation);
+    const elapsed = today - recent.at(-1);
+    // Allow a short overdue window before dropping a stale recommendation.
+    if (lower - elapsed > horizon || elapsed > upper + Math.min(horizon, cadence)) continue;
+    forecasts.push({
+      key: group.key, name: group.name, unit: group.unit, elapsed, lower, upper,
+      earliest: Math.max(0, lower - elapsed), latest: Math.max(0, upper - elapsed),
+    });
+  }
+  return forecasts.sort((left, right) =>
+    left.earliest - right.earliest || left.latest - right.latest || left.name.localeCompare(right.name)
+  );
+}
+
+function forecastDayRange(start, end) {
+  if (start === end) return `${end} ${end === 1 ? 'day' : 'days'}`;
+  return `${start}–${end} days`;
+}
+
+function renderComingUp() {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / millisecondsPerDay;
+  const forecasts = purchaseForecasts(productGroups(purchases), today);
+  const list = document.querySelector('#coming-up-items');
+  const empty = document.querySelector('#coming-up-empty');
+  list.replaceChildren();
+  document.querySelector('.coming-up-heading').hidden = !forecasts.length;
+  empty.hidden = !!forecasts.length;
+  empty.textContent = 'No regular purchases expected in the next 7 days. Estimates need at least four purchase dates per item.';
+  const names = new Map();
+  for (const {name} of forecasts) names.set(name, (names.get(name) || 0) + 1);
+  for (const forecast of forecasts) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'coming-up-row';
+    const name = names.get(forecast.name) > 1
+      ? `${forecast.name} · ${unitDescription(forecast.unit)}` : forecast.name;
+    const likely = forecast.latest === 0 ? 'Due now'
+      : forecast.earliest === 0 ? `Today–${forecastDayRange(forecast.latest, forecast.latest)}`
+      : forecastDayRange(forecast.earliest, forecast.latest);
+    const last = forecast.elapsed === 0 ? 'Today'
+      : `${forecastDayRange(forecast.elapsed, forecast.elapsed)} ago`;
+    const usual = forecastDayRange(forecast.lower, forecast.upper);
+    button.setAttribute('aria-label', `${name}, likely within: ${likely}, last bought: ${last}, usually every ${usual}. View purchase history.`);
+    button.append(label(name, 'coming-up-name'), label(likely, 'coming-up-likely'));
+    button.append(label(last, 'coming-up-last'), label(usual, 'coming-up-usual'));
+    button.addEventListener('click', () => openProduct(forecast.key, false, true));
+    row.append(button);
+    list.append(row);
+  }
+}
+
 async function loadInsights() {
   try {
     [purchases] = await Promise.all([request('/api/insights'), loadCategories()]);
@@ -566,7 +647,13 @@ async function loadInsights() {
     renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
     renderSpendingChart();
     renderProductList();
-  } catch (error) { document.querySelector('#insight-metrics').textContent = error.message; }
+    renderComingUp();
+  } catch (error) {
+    document.querySelector('#insight-metrics').textContent = error.message;
+    if (!document.querySelector('#coming-up-items').childElementCount) {
+      document.querySelector('#coming-up-empty').textContent = 'Could not load purchase history.';
+    }
+  }
 }
 
 function drawPriceChart(target, observations) {
@@ -586,8 +673,9 @@ function drawPriceChart(target, observations) {
   const labels = document.createElement('div'); labels.className = 'chart-labels'; labels.append(label(`${dated[0].purchased_at} · ${money(values[0])}`)); labels.append(label(`${dated.at(-1).purchased_at} · ${money(values.at(-1))}`)); target.append(labels);
 }
 
-function openProduct(key, fromHistory = false) {
-  const selected = purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value));
+function openProduct(key, fromHistory = false, allTime = false) {
+  const period = allTime ? 'all' : document.querySelector('#insights-period').value;
+  const selected = purchases.filter(purchase => inPeriod(purchase, period));
   const group = productGroups(selected).find(product => product.key === key);
   if (!group) { if (fromHistory) showView('insights', null, true); return; }
   document.querySelector('#product-title').textContent = group.name;
@@ -610,7 +698,7 @@ function openProduct(key, fromHistory = false) {
   const history = document.querySelector('#product-purchases'); history.replaceChildren();
   document.querySelector('#product-purchase-count').textContent = `${observations.length} entries`;
   [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(item.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
-  showView('product', key, fromHistory);
+  showView('product', key, fromHistory, allTime);
 }
 
 function itemField(name, value, fieldClass, type = 'text') {
@@ -628,29 +716,63 @@ function setCatalogCandidate(editor, item) {
   button.title = `${candidate.source.replaceAll('_', ' ')} · ${Math.round(candidate.score * 100)}% text match; check against receipt`;
 }
 
+function itemDragHandle(editor) {
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = 'item-grip';
+  handle.textContent = '☰';
+  handle.title = 'Drag to reorder, or use the Up and Down arrow keys';
+  function saveOrder() {
+    reviewFormDirty = true;
+    updateItems();
+    queueDraftSave();
+  }
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const up = event.key === 'ArrowUp';
+    const neighbor = up ? editor.previousElementSibling : editor.nextElementSibling;
+    if (!neighbor) return;
+    if (up) neighbor.before(editor);
+    else neighbor.after(editor);
+    saveOrder();
+    handle.focus({preventScroll: true});
+  });
+  handle.addEventListener('pointerdown', event => {
+    if (handle.disabled || !event.isPrimary || event.button !== 0) return;
+    const list = editor.parentElement;
+    const pointer = event.pointerId;
+    const listeners = new AbortController();
+    const options = {signal: listeners.signal};
+    let moved = false;
+    const startY = event.clientY;
+    list.setPointerCapture(pointer);
+    list.addEventListener('pointermove', movement => {
+      if (movement.pointerId !== pointer || (!moved && Math.abs(movement.clientY - startY) < 6)) return;
+      const target = document.elementFromPoint(movement.clientX, movement.clientY)?.closest('.item-editor');
+      if (!target || target === editor || target.parentElement !== list) return;
+      if (editor.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) target.after(editor);
+      else target.before(editor);
+      moved = true;
+      editor.classList.add('item-dragging');
+    }, options);
+    list.addEventListener('lostpointercapture', lost => {
+      if (lost.pointerId !== pointer) return;
+      listeners.abort();
+      editor.classList.remove('item-dragging');
+      if (moved) saveOrder();
+    }, options);
+  });
+  return handle;
+}
+
 function addItem(item = {}, placement = 'bottom') {
   const editor = document.createElement('div'); editor.className = 'item-editor';
-  const reorder = document.createElement('div');
-  reorder.className = 'item-reorder';
-  for (const [direction, offset] of [['up', -1], ['down', 1]]) {
-    const move = document.createElement('button');
-    move.type = 'button';
-    move.className = 'secondary-button';
-    move.textContent = `Move ${direction}`;
-    move.addEventListener('click', () => {
-      const neighbor = offset < 0 ? editor.previousElementSibling : editor.nextElementSibling;
-      if (!neighbor) return;
-      if (offset < 0) neighbor.before(editor);
-      else neighbor.after(editor);
-      reviewFormDirty = true;
-      updateItems();
-      queueDraftSave();
-      (move.disabled ? reorder.querySelector('button:not(:disabled)') : move)?.focus();
-    });
-    reorder.append(move);
-  }
   if (item.name && item.price_cents == null) editor.classList.add('needs-price');
-  const main = document.createElement('div'); main.className = 'item-main'; main.append(label('', 'item-number'));
+  const main = document.createElement('div'); main.className = 'item-main';
+  const order = document.createElement('div'); order.className = 'item-order';
+  order.append(label('', 'item-number'), itemDragHandle(editor));
+  main.append(order);
   if (item.ocr_confidence != null) {
     const level = item.ocr_confidence >= 0.9 ? 'clear' : 'check';
     const cue = label('●', 'confidence-cue'); cue.dataset.level = level; cue.title = `OCR text score ${Math.round(item.ocr_confidence * 100)}%`; cue.setAttribute('aria-label', cue.title); main.append(cue);
@@ -695,7 +817,7 @@ function addItem(item = {}, placement = 'bottom') {
   const nameInput = editor.querySelector('.item-name input');
   const candidateButton = document.createElement('button'); candidateButton.type = 'button'; candidateButton.className = 'catalog-candidate';
   candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
-  editor.append(candidateButton, reorder); setCatalogCandidate(editor, item);
+  editor.append(candidateButton); setCatalogCandidate(editor, item);
   nameInput.addEventListener('input', () => {
     editor.classList.toggle('needs-price', !!nameInput.value.trim() && !price.querySelector('input').value);
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
@@ -715,14 +837,11 @@ function addItem(item = {}, placement = 'bottom') {
 function updateItems() {
   const editors = [...document.querySelectorAll('.item-editor')];
   document.querySelector('#item-count').textContent = `(${editors.length})`;
-  document.querySelector('#reorder-items').hidden = editors.length < 2;
   editors.forEach((editor, index) => {
     editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`;
-    const [up, down] = editor.querySelectorAll('.item-reorder button');
-    up.disabled = index === 0;
-    down.disabled = index === editors.length - 1;
-    up.setAttribute('aria-label', `Move item ${index + 1} up`);
-    down.setAttribute('aria-label', `Move item ${index + 1} down`);
+    const handle = editor.querySelector('.item-grip');
+    handle.disabled = editors.length < 2;
+    handle.setAttribute('aria-label', `Reorder item ${index + 1}`);
   });
   updateConfidenceSummary();
   updateReceiptCheck();
@@ -992,6 +1111,63 @@ async function openReceipt(id, fromHistory = false) {
   } catch (error) { alert(error.message); }
 }
 
+function ruleActions(card, identity, fields) {
+  const actions = document.createElement('div');
+  actions.className = 'rule-actions';
+  const edit = document.createElement('button');
+  edit.type = 'button'; edit.className = 'secondary-button'; edit.textContent = 'Edit';
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'plain-link'; remove.textContent = 'Delete';
+  actions.append(edit, remove);
+  card.append(actions);
+  const message = document.querySelector('#rule-message');
+
+  async function change(action, values, button) {
+    button.disabled = true;
+    message.textContent = '';
+    try {
+      await request('/api/rules', {method: 'PUT', body: JSON.stringify({...identity, ...values, action})});
+      await loadRules();
+      message.textContent = action === 'delete' ? 'Rule deleted.' : 'Rule saved.';
+    } catch (error) {
+      message.textContent = error.message;
+      button.disabled = false;
+    }
+  }
+
+  remove.addEventListener('click', () => change('delete', {}, remove));
+  edit.addEventListener('click', () => {
+    const form = document.createElement('form');
+    form.className = 'rule-inline-edit';
+    for (const [key, caption, value] of fields) {
+      const field = document.createElement('label');
+      field.textContent = caption;
+      const category = caption === 'Category';
+      const input = document.createElement(category ? 'select' : 'input');
+      input.name = key;
+      input.required = key !== 'merchant';
+      if (category) {
+        for (const name of new Set([...categories, value])) input.add(new Option(name));
+      }
+      input.value = value;
+      field.append(input);
+      form.append(field);
+    }
+    const save = document.createElement('button');
+    save.type = 'submit'; save.className = 'secondary-button'; save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'plain-link'; cancel.textContent = 'Cancel';
+    form.append(save, cancel);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      change('update', Object.fromEntries(new FormData(form)), save);
+    });
+    cancel.addEventListener('click', () => { form.replaceWith(card); edit.focus(); });
+    card.replaceWith(form);
+    form.querySelector('input, select').focus();
+  });
+}
+
 async function loadRules() {
   const list = document.querySelector('#rule-list'); list.replaceChildren();
   try {
@@ -1012,6 +1188,8 @@ async function loadRules() {
         store.textContent = rule.merchant || 'Any store';
         details.append(match, store);
         row.append(details, label(kind === 'code' ? 'Item code' : 'Printed name', 'status'));
+        ruleActions(row, {kind: field, merchant: rule.merchant, item_key: rule.item_key},
+          [['value', field === 'name' ? 'Name' : 'Category', rule.value]]);
         section.append(row);
       }
       if (!learned[field].length) section.append(label('No remembered rules yet.', 'fine-print'));
@@ -1022,7 +1200,12 @@ async function loadRules() {
     for (const rule of rules) {
       const card = document.createElement('div'); card.className = 'rule-card'; const content = document.createElement('div');
       const name = document.createElement('strong'); name.textContent = `${rule.match_text} → ${rule.name}`; content.append(name);
-      const detail = document.createElement('small'); detail.textContent = rule.merchant || 'Any store'; content.append(detail); card.append(content); card.append(label(rule.category, 'status')); list.append(card);
+      const detail = document.createElement('small'); detail.textContent = rule.merchant || 'Any store'; content.append(detail); card.append(content); card.append(label(rule.category, 'status'));
+      ruleActions(card, {kind: 'explicit', id: rule.id}, [
+        ['merchant', 'Store (optional)', rule.merchant], ['match_text', 'Printed text or code', rule.match_text],
+        ['name', 'Name', rule.name], ['category', 'Category', rule.category],
+      ]);
+      list.append(card);
     }
   } catch (error) { list.textContent = error.message; }
 }
@@ -1053,7 +1236,7 @@ window.addEventListener('popstate', event => {
   currentPage = event.state;
   const {name, item} = currentPage;
   if (name === 'review') openReceipt(item, true);
-  else if (name === 'product') openProduct(item, true);
+  else if (name === 'product') openProduct(item, true, currentPage.allTime);
   else showView(name, null, true);
 });
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
@@ -1067,12 +1250,6 @@ function addReviewItem(placement) {
   editor.scrollIntoView({block: 'center', behavior: 'smooth'});
   editor.querySelector('.item-name input').focus({preventScroll: true});
 }
-document.querySelector('#reorder-items').addEventListener('click', event => {
-  const button = event.currentTarget;
-  const enabled = button.getAttribute('aria-pressed') !== 'true';
-  button.setAttribute('aria-pressed', String(enabled));
-  button.textContent = enabled ? 'Done reordering' : 'Reorder items';
-});
 document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
 document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
 document.querySelector('#manual-review').addEventListener('click', () => {
@@ -1284,6 +1461,18 @@ document.querySelector('#tracker-create').addEventListener('click', async () => 
     visitTracker(tracker.id);
   } catch (error) { trackerMessage.textContent = error.message; }
 });
+const categoryRemoval = document.querySelector('#category-remove-dialog');
+
+function chooseCategoryRemoval(name, count) {
+  document.querySelector('#category-remove-question').textContent =
+    `Move all ${count} ${count === 1 ? 'item' : 'items'} in ${name} to Uncategorized?`;
+  categoryRemoval.returnValue = 'cancel';
+  categoryRemoval.showModal();
+  return new Promise(resolve => {
+    categoryRemoval.addEventListener('close', () => resolve(categoryRemoval.returnValue), {once: true});
+  });
+}
+
 async function loadCategorySettings() {
   await loadCategories();
   const message = document.querySelector('#category-settings-message');
@@ -1305,11 +1494,23 @@ async function loadCategorySettings() {
         button.disabled = true;
         message.textContent = '';
         try {
-          await trackerAction(archived ? 'restore-category' : 'archive-category', {name});
+          let expected_count;
+          if (!archived) {
+            const counts = await request(`/api/trackers/${activeTracker.id}/category-counts`);
+            const count = Object.hasOwn(counts, name) ? counts[name] : 0;
+            const choice = await chooseCategoryRemoval(name, count);
+            if (choice === 'cancel') return;
+            if (choice === 'move') expected_count = count;
+          }
+          await trackerAction(archived ? 'restore-category' : 'archive-category', {name, expected_count});
           await loadCategorySettings();
-          message.textContent = archived ? `${name} restored.` : `${name} removed from new choices.`;
+          if (archived) message.textContent = `${name} restored.`;
+          else if (expected_count !== undefined) {
+            message.textContent = `${name} removed. Moved ${expected_count} ${expected_count === 1 ? 'item' : 'items'} to Uncategorized.`;
+          } else message.textContent = `${name} removed from new choices.`;
         } catch (error) {
           message.textContent = error.message;
+        } finally {
           button.disabled = false;
         }
       });

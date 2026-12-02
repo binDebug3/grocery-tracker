@@ -52,8 +52,9 @@ Back up `grocery_data` before deploying the additive schema update through Git.
 After startup, use a test receipt in a separate tracker. Confirm that moving a
 row survives save and reopening, Back returns to the originating view, and
 the Insights chart opens by Category with its legend below on an iPhone.
-Check theme persistence, category removal and restoration, and tracker
-members in Settings. Merge two same-unit items in Insights and verify their
+Check the dark receipt editor, category removal with both choices, category
+restoration, and tracker members in Settings. Edit and delete a fixture rule
+inline. Merge two same-unit items in Insights and verify their
 printed-name and code rules appear in Rules. Check that a second receipt with
 the same printed label and a changed code receives the saved name.
 

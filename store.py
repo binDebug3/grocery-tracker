@@ -15,7 +15,7 @@ import catalog
 from receipt_parser import PARSER_VERSION, SMITHS_HEADER, parse_lines
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
@@ -131,6 +131,11 @@ def initialize_schema(
             PRIMARY KEY (merchant, item_key)
         );
         CREATE TABLE IF NOT EXISTS archived_categories (
+            tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            PRIMARY KEY (tracker_id, name)
+        );
+        CREATE TABLE IF NOT EXISTS restored_categories (
             tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
             PRIMARY KEY (tracker_id, name)
@@ -927,8 +932,9 @@ def list_categories(
             "SELECT category FROM item_categories WHERE tracker_id = ? "
             "UNION SELECT i.category FROM items i JOIN receipts r "
             "ON r.id = i.receipt_id WHERE r.tracker_id = ? "
-            "UNION SELECT category FROM rules WHERE tracker_id = ?",
-            (tracker_id, tracker_id, tracker_id),
+            "UNION SELECT category FROM rules WHERE tracker_id = ? "
+            "UNION SELECT name FROM restored_categories WHERE tracker_id = ?",
+            (tracker_id, tracker_id, tracker_id, tracker_id),
         )
     }
     archived = set(list_archived_categories(connection, tracker_id))
@@ -962,10 +968,41 @@ def list_archived_categories(
     ]
 
 
+def category_item_counts(
+    connection: sqlite3.Connection, tracker_id: str
+) -> dict[str, int]:
+    """Count saved item rows by category, including receipts in Trash.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Tracker whose saved rows are counted.
+
+    Returns
+    -------
+    dict[str, int]
+        Category names mapped to saved item counts.
+    """
+    return {
+        row["category"]: row["total"]
+        for row in connection.execute(
+            "SELECT i.category, COUNT(*) AS total FROM items i JOIN receipts r "
+            "ON r.id = i.receipt_id WHERE r.tracker_id = ? GROUP BY i.category",
+            (tracker_id,),
+        )
+    }
+
+
 def set_category_archived(
-    connection: sqlite3.Connection, tracker_id: str, name: str, archived: bool
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    name: str,
+    archived: bool,
+    expected_count: int | None = None,
 ) -> None:
-    """Change category availability without rewriting historical purchases.
+    """Archive or restore a category and optionally uncategorize saved items.
 
     Parameters
     ----------
@@ -977,20 +1014,39 @@ def set_category_archived(
         Existing category label.
     archived : bool
         Whether to hide or restore the category.
+    expected_count : int or None
+        Number of items confirmed for moving, or None to keep their labels.
     """
     if name == "Uncategorized" or not name:
         raise ValueError("Select an editable category")
     if archived:
         if name not in list_categories(connection, tracker_id):
             raise ValueError("Select an active category")
+        if expected_count is not None:
+            if (
+                category_item_counts(connection, tracker_id).get(name, 0)
+                != expected_count
+            ):
+                raise ValueError("Item count changed. Check the count and try again.")
+            connection.execute(
+                "UPDATE items SET category = 'Uncategorized' WHERE category = ? "
+                "AND receipt_id IN (SELECT id FROM receipts WHERE tracker_id = ?)",
+                (name, tracker_id),
+            )
         connection.execute(
-            "INSERT INTO archived_categories VALUES (?, ?)", (tracker_id, name)
+            "INSERT INTO archived_categories (tracker_id, name) VALUES (?, ?)",
+            (tracker_id, name),
         )
     else:
-        connection.execute(
+        restored = connection.execute(
             "DELETE FROM archived_categories WHERE tracker_id = ? AND name = ?",
             (tracker_id, name),
         )
+        if restored.rowcount:
+            connection.execute(
+                "INSERT OR IGNORE INTO restored_categories VALUES (?, ?)",
+                (tracker_id, name),
+            )
 
 
 def save_review(
@@ -1342,6 +1398,85 @@ def list_rule_suggestions(
     }
 
 
+def change_rule(
+    connection: sqlite3.Connection, tracker_id: str, payload: dict[str, Any]
+) -> bool:
+    """Update or delete one explicit or remembered rule in its owning tracker.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Current rule update transaction.
+    tracker_id : str
+        Tracker containing the rule.
+    payload : dict[str, Any]
+        Rule identity, action, and replacement fields for an edit.
+
+    Returns
+    -------
+    bool
+        Whether the rule existed.
+    """
+    kind = payload.get("kind")
+    action = payload.get("action")
+    if action not in ("update", "delete"):
+        raise ValueError("Select a rule action")
+    if kind == "explicit":
+        explicit_key = (tracker_id, str(payload.get("id", "")))
+        if action == "delete":
+            cursor = connection.execute(
+                "DELETE FROM rules WHERE tracker_id = ? AND id = ?", explicit_key
+            )
+        else:
+            cursor = connection.execute(
+                "UPDATE rules SET merchant = ?, match_text = ?, name = ?, category = ? "
+                "WHERE tracker_id = ? AND id = ?",
+                (*rule_fields(payload), *explicit_key),
+            )
+        return cursor.rowcount == 1
+    if kind not in ("name", "category"):
+        raise ValueError("Select a rule type")
+    table = "item_names" if kind == "name" else "item_categories"
+    key = (
+        tracker_id,
+        str(payload.get("merchant", "")),
+        str(payload.get("item_key", "")),
+    )
+    where = "WHERE tracker_id = ? AND merchant = ? AND item_key = ?"
+    if action == "delete":
+        cursor = connection.execute(f"DELETE FROM {table} {where}", key)
+    else:
+        value = str(payload.get("value", "")).strip()
+        if not value or len(value) > (200 if kind == "name" else 80):
+            raise ValueError("Enter a valid replacement value")
+        cursor = connection.execute(
+            f"UPDATE {table} SET {kind} = ? {where}", (value, *key)
+        )
+    return cursor.rowcount == 1
+
+
+def rule_fields(payload: dict[str, Any]) -> tuple[str, ...]:
+    """Read the editable fields shared by explicit rule creation and updates.
+
+    Parameters
+    ----------
+    payload : dict[str, Any]
+        Merchant, match text, name, and category inputs.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Cleaned text fields in persistence order.
+    """
+    fields = tuple(
+        str(payload.get(key, "")).strip()
+        for key in ("merchant", "match_text", "name", "category")
+    )
+    if not all(fields[1:]):
+        raise ValueError("Match text, name, and category are required")
+    return fields
+
+
 def create_rule(
     connection: sqlite3.Connection,
     payload: dict[str, Any],
@@ -1364,12 +1499,7 @@ def create_rule(
     str
         New rule identifier.
     """
-    fields = tuple(
-        str(payload.get(key, "")).strip()
-        for key in ("merchant", "match_text", "name", "category")
-    )
-    if not fields[1] or not fields[2] or not fields[3]:
-        raise ValueError("Match text, name, and category are required")
+    fields = rule_fields(payload)
     rule_id = str(uuid.uuid4())
     connection.execute(
         "INSERT INTO rules (id, merchant, match_text, name, category, tracker_id) "

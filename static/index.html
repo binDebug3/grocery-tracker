@@ -56,7 +56,6 @@
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>
             <details id="location-details" class="location-details"><summary>Store location <span id="location-summary"></span></summary><div class="field-grid"><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label></div></details>
             <div class="items-head"><div><h3>Purchased items <span id="item-count"></span></h3><small id="confidence-summary">OCR text scores appear beside each item</small></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
-            <button type="button" class="secondary-button" id="reorder-items" aria-pressed="false">Reorder items</button>
             <div class="item-columns" aria-hidden="true">
               <span>#</span><span>Item</span><span>Price</span><span>Qty</span><span>Unit</span><span>Category</span><span></span>
             </div>
@@ -72,6 +71,14 @@
         <div id="insights-trackers"></div>
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
+        <section class="surface coming-up" aria-labelledby="coming-up-title">
+          <div class="section-head"><h2 id="coming-up-title">Coming Up</h2><span>Next 7 days</span></div>
+          <div class="coming-up-heading" aria-hidden="true" hidden>
+            <span>Item</span><span>Likely within</span><span>Last bought</span><span>Usually every</span>
+          </div>
+          <ul id="coming-up-items" class="coming-up-items"></ul>
+          <p id="coming-up-empty" class="fine-print">Loading purchase history…</p>
+        </section>
         <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div><button type="button" id="categorize-purchases" class="plain-link" hidden></button></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
         <section class="surface spending-section" aria-labelledby="spending-title">
           <div class="section-head">
@@ -101,7 +108,7 @@
         </section>
         <section id="category-settings" class="surface" hidden>
           <h2>Categories</h2>
-          <p class="fine-print">Removing a category hides it from new purchases. Past purchases keep their category.</p>
+          <p class="fine-print">Removing a category hides it from new choices. You can keep or move its saved items.</p>
           <p id="category-settings-message" role="status"></p>
           <ul id="category-settings-list"></ul>
           <details id="archived-category-settings" hidden>
@@ -128,6 +135,14 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings">⚙<span>Settings</span></button></nav>
+  <dialog id="category-remove-dialog" aria-labelledby="category-remove-question">
+    <form method="dialog">
+      <h2 id="category-remove-question"></h2>
+      <button value="move" class="primary-button">Move to Uncategorized</button>
+      <button value="keep" class="secondary-button">Remove and keep existing labels</button>
+      <button value="cancel" class="plain-link" autofocus>Cancel</button>
+    </form>
+  </dialog>
   <dialog id="merge-items" aria-labelledby="merge-title">
     <form>
       <h2 id="merge-title">Merge items</h2>

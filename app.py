@@ -225,6 +225,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Tracker unavailable"})
             return
         action = segments[1] if len(segments) == 2 else ""
+        if action == "category-counts" and self.command == "GET":
+            self.send_json(
+                HTTPStatus.OK, store.category_item_counts(connection, tracker_id)
+            )
+            return
         if action == "access" and self.command == "GET":
             members = connection.execute(
                 "SELECT user_id, COALESCE(email, user_id) AS label, role "
@@ -256,11 +261,15 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 "UPDATE trackers SET name = ? WHERE id = ?", (name, tracker_id)
             )
         elif action in {"archive-category", "restore-category"}:
+            count = payload.get("expected_count")
+            if count is not None and (type(count) is not int or count < 0):
+                raise ValueError("Enter a valid item count")
             store.set_category_archived(
                 connection,
                 tracker_id,
                 str(payload.get("name", "")).strip(),
                 action == "archive-category",
+                count,
             )
         elif action == "invite":
             email = str(payload.get("email", "")).strip().casefold()
@@ -515,7 +524,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
             Response is written to the client.
         """
         path = urlparse(self.path).path
-        if path != "/api/insights/items" and not path.startswith("/api/receipts/"):
+        if path not in {"/api/insights/items", "/api/rules"} and not path.startswith(
+            "/api/receipts/"
+        ):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
@@ -523,6 +534,16 @@ class GroceryHandler(BaseHTTPRequestHandler):
             with closing(store.connect(DATA_DIR)) as connection:
                 tracker_id = self.tracker_access(connection, path)
                 if tracker_id is None:
+                    return
+                if path == "/api/rules":
+                    with connection:
+                        changed = store.change_rule(connection, tracker_id, payload)
+                    self.send_json(
+                        HTTPStatus.OK if changed else HTTPStatus.NOT_FOUND,
+                        {"status": "saved"}
+                        if changed
+                        else {"error": "Rule is unavailable"},
+                    )
                     return
                 if path == "/api/insights/items":
                     store.update_insight_items(connection, tracker_id, payload)
