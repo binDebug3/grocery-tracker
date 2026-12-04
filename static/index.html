@@ -111,13 +111,37 @@
           <h2>Remembered categories</h2><div id="learned-categories"></div></div></div>
       </section>
       <section id="settings-view" class="view" hidden>
-        <section class="surface settings-appearance">
-          <h2>Appearance</h2>
-          <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <section class="surface settings-preferences">
+          <h2>Preferences</h2>
+          <div class="settings-fields">
+            <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+            <label>Home spending period<select id="home-period"><option value="month">This month</option><option value="weeks">Last four weeks</option><option value="all">All time</option></select></label>
+          </div>
         </section>
-        <section class="surface">
-          <h2>Home</h2>
-          <label>Spending period<select id="home-period"><option value="month">This month</option><option value="weeks">Last four weeks</option><option value="all">All time</option></select></label>
+        <section id="tracker-settings" class="surface" hidden>
+          <h2>Tracker access</h2>
+          <p id="tracker-access-message" role="status"></p>
+          <form id="tracker-rename">
+            <label>Tracker name <input name="name" maxlength="100" required></label>
+            <button class="secondary-button">Rename</button>
+          </form>
+          <form id="tracker-invite">
+            <label>Recipient email <input name="email" type="email" required></label>
+            <button class="secondary-button">Create invite link</button>
+          </form>
+          <label id="tracker-link" hidden>Invite link <input readonly></label>
+          <h2>Members</h2><ul id="tracker-members"></ul>
+          <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
+        </section>
+        <section id="category-settings" class="surface" hidden>
+          <h2>Categories</h2>
+          <p class="fine-print">Removing a category hides it from new choices. You can keep or move its saved items.</p>
+          <p id="category-settings-message" role="status"></p>
+          <ul id="category-settings-list"></ul>
+          <details id="archived-category-settings" hidden>
+            <summary>Removed categories</summary>
+            <ul id="archived-category-list"></ul>
+          </details>
         </section>
         <section class="surface settings-ai" id="settings-ai" hidden>
           <h2>AI assistance</h2>
@@ -137,31 +161,6 @@
             <button type="button" class="plain-link" id="test-ai">Test connection</button>
           </form>
           <p id="ai-settings-status" role="status"></p>
-        </section>
-        <section id="category-settings" class="surface" hidden>
-          <h2>Categories</h2>
-          <p class="fine-print">Removing a category hides it from new choices. You can keep or move its saved items.</p>
-          <p id="category-settings-message" role="status"></p>
-          <ul id="category-settings-list"></ul>
-          <details id="archived-category-settings" hidden>
-            <summary>Removed categories</summary>
-            <ul id="archived-category-list"></ul>
-          </details>
-        </section>
-        <section id="tracker-settings" class="surface" hidden>
-          <h2>Tracker access</h2>
-          <p id="tracker-access-message" role="status"></p>
-          <form id="tracker-rename">
-            <label>Tracker name <input name="name" maxlength="100" required></label>
-            <button class="secondary-button">Rename</button>
-          </form>
-          <form id="tracker-invite">
-            <label>Recipient email <input name="email" type="email" required></label>
-            <button class="secondary-button">Create invite link</button>
-          </form>
-          <label id="tracker-link" hidden>Invite link <input readonly></label>
-          <h2>Members</h2><ul id="tracker-members"></ul>
-          <h2>Pending invitations</h2><ul id="tracker-invites"></ul>
         </section>
       </section>
     </main>
@@ -216,8 +215,10 @@
       </div>
       <p>Updates past purchases and remembers both items for future receipts.</p>
       <p id="merge-message" role="status"></p>
-      <button type="submit" class="primary-button" disabled>Merge</button>
-      <button type="button" class="secondary-button" id="cancel-merge">Cancel</button>
+      <div class="merge-actions">
+        <button type="button" class="secondary-button" id="cancel-merge">Cancel</button>
+        <button type="submit" class="primary-button" disabled>Merge</button>
+      </div>
     </form>
   </dialog>
   <dialog id="uncategorized-purchases" aria-labelledby="uncategorized-title">

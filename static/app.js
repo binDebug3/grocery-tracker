@@ -1100,6 +1100,9 @@ function itemDragHandle(editor) {
   });
   handle.addEventListener('pointerdown', event => {
     if (handle.disabled || !event.isPrimary || event.button !== 0) return;
+    // Cancel the selection gesture at the handle, before Safari starts it.
+    event.preventDefault();
+    if (event.pointerType === 'mouse') handle.focus({preventScroll: true});
     const list = editor.parentElement;
     const pointer = event.pointerId;
     const listeners = new AbortController();
@@ -1158,6 +1161,8 @@ function itemDragHandle(editor) {
     }
 
     list.setPointerCapture(pointer);
+    document.documentElement.classList.add('receipt-reordering');
+    document.addEventListener('selectstart', selection => selection.preventDefault(), options);
     list.addEventListener('pointermove', movement => {
       if (movement.pointerId !== pointer) return;
       point = movement;
@@ -1174,6 +1179,7 @@ function itemDragHandle(editor) {
     list.addEventListener('lostpointercapture', lost => {
       if (lost.pointerId !== pointer) return;
       listeners.abort();
+      document.documentElement.classList.remove('receipt-reordering');
       if (!dragging) return;
       cancelAnimationFrame(frame);
       const held = editor.getBoundingClientRect();
