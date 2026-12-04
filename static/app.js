@@ -1694,7 +1694,14 @@ const imageDialog = document.querySelector('#image-dialog');
 const expandedImage = document.querySelector('#expanded-image');
 let viewerScale = 1; let viewerX = 0; let viewerY = 0;
 let touchStart = null; let pinchDistance = 0; let pinchScale = 1; let swipeDistance = 0;
-function updateViewer() { expandedImage.style.transform = `translate(${viewerX}px, ${viewerY}px) scale(${viewerScale})`; }
+function updateViewer() {
+  const viewer = expandedImage.parentElement;
+  const maxX = Math.max(0, (expandedImage.offsetWidth * viewerScale - viewer.clientWidth) / 2);
+  const maxY = Math.max(0, (expandedImage.offsetHeight * viewerScale - viewer.clientHeight) / 2);
+  viewerX = Math.max(-maxX, Math.min(maxX, viewerX));
+  viewerY = Math.max(-maxY, Math.min(maxY, viewerY));
+  viewer.dataset.zoomed = String(viewerScale > 1);
+  expandedImage.style.transform = `translate(${viewerX}px, ${viewerY}px) scale(${viewerScale})`; }
 function openImage(source, description) {
   expandedImage.src = source; expandedImage.alt = description;
   viewerScale = 1; viewerX = 0; viewerY = 0; swipeDistance = 0; updateViewer(); imageDialog.showModal();
@@ -1721,7 +1728,42 @@ imageDialog.addEventListener('touchend', event => {
   else updateViewer();
   swipeDistance = 0; touchStart = null; pinchDistance = 0;
 });
-expandedImage.addEventListener('dblclick', () => { viewerScale = 1; viewerX = 0; viewerY = 0; updateViewer(); });
+const imageViewer = document.querySelector('#image-viewer');
+function scaleViewer(scale) {
+  viewerScale = Math.max(1, Math.min(4, scale));
+  if (viewerScale === 1) { viewerX = 0; viewerY = 0; }
+  updateViewer();
+}
+imageViewer.addEventListener('wheel', event => {
+  event.preventDefault();
+  scaleViewer(viewerScale * Math.exp(-event.deltaY * 0.002));
+}, {passive: false});
+let mousePan = null;
+imageViewer.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'mouse' || event.button || viewerScale === 1) return;
+  mousePan = {x: event.clientX - viewerX, y: event.clientY - viewerY};
+  imageViewer.setPointerCapture(event.pointerId);
+});
+imageViewer.addEventListener('pointermove', event => {
+  if (!mousePan) return;
+  viewerX = event.clientX - mousePan.x;
+  viewerY = event.clientY - mousePan.y;
+  updateViewer();
+});
+imageViewer.addEventListener('lostpointercapture', () => { mousePan = null; });
+expandedImage.addEventListener('dblclick', () => scaleViewer(viewerScale === 1 ? 1.75 : 1));
+imageDialog.addEventListener('keydown', event => {
+  if (event.key === '+' || event.key === '=') scaleViewer(viewerScale * 1.25);
+  if (event.key === '-') scaleViewer(viewerScale / 1.25);
+});
+document.addEventListener('paste', event => {
+  if (!dialog.open || imageDialog.open) return;
+  const image = [...event.clipboardData.files].find(file => file.type.startsWith('image/'));
+  if (!image) return;
+  event.preventDefault();
+  selectedPhotos.receipt = image;
+  renderSelectedPhoto('receipt');
+});
 function renderSelectedPhoto(target) {
   const preview = document.querySelector(`#${target}-preview`); preview.replaceChildren();
   const file = selectedPhotos[target];

@@ -515,3 +515,11 @@
   background-color: light-dark(#f5f6f1, #2c2c2c);
   color: light-dark(#69776d, #d1d1d1);
 }
+
+#image-viewer[data-zoomed="true"] { cursor: grab; }
+#image-viewer[data-zoomed="true"]:active { cursor: grabbing; }
+@media (min-width: 1000px) {
+  main { width: min(1600px, 100%); padding-inline: clamp(20px, 2.5vw, 44px); }
+  .photo-column { position: sticky; top: 12px; max-width: none; max-height: calc(100dvh - 24px); overflow: auto; }
+  .photo-column #receipt-image { display: block; width: 100%; height: calc(100dvh - 84px); max-height: none; object-fit: contain; }
+}
