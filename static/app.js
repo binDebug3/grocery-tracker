@@ -413,27 +413,53 @@ function mergeDestinations(source) {
     .map(({group}) => group);
 }
 
-function mergeOptions(select, groups) {
+const mergeSourceSearch = mergeForm.elements.sourceSearch;
+const mergeDestinationSearch = mergeForm.elements.destinationSearch;
+
+function mergeOptions(select, groups, query = '') {
+  const filter = query.trim().toLowerCase();
+  const selected = select.value;
   select.replaceChildren(new Option('Choose an item', ''));
-  for (const group of groups) select.add(new Option(`${group.name} · ${unitDescription(group.unit)}`, group.key));
+  for (const group of groups) {
+    const text = `${group.name} · ${unitDescription(group.unit)}`;
+    if (group.key === selected || text.toLowerCase().includes(filter)) {
+      select.add(new Option(text, group.key));
+    }
+  }
+  if ([...select.options].some(option => option.value === selected)) select.value = selected;
+}
+
+function renderMergeSources() {
+  const units = mergeGroups.map(group => group.unit);
+  mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)), mergeSourceSearch.value);
+}
+
+function renderMergeDestinations() {
+  const source = mergeGroups.find(group => group.key === mergeSource.value);
+  mergeOptions(mergeDestination, suggestedMerge ? mergeGroups : mergeDestinations(source), mergeDestinationSearch.value);
 }
 
 document.querySelector('#open-merge').addEventListener('click', () => {
   suggestedMerge = false;
-  mergeSource.closest('label').hidden = false;
+  mergeForm.reset();
+  mergeSource.value = '';
+  mergeDestination.value = '';
+  document.querySelector('#merge-source-fields').hidden = false;
   mergeSource.required = true;
   mergeGroups = productGroups(purchases).sort(alphabeticalMergeOrder);
-  const units = mergeGroups.map(group => group.unit);
-  mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)));
-  mergeOptions(mergeDestination, []);
+  renderMergeSources();
+  renderMergeDestinations();
   mergeMessage.textContent = '';
   mergeDialog.showModal();
 });
 document.querySelector('#cancel-merge').addEventListener('click', () => mergeDialog.close());
 mergeSource.addEventListener('change', () => {
-  const source = mergeGroups.find(group => group.key === mergeSource.value);
-  mergeOptions(mergeDestination, mergeDestinations(source));
+  mergeDestination.value = '';
+  mergeDestinationSearch.value = '';
+  renderMergeDestinations();
 });
+mergeSourceSearch.addEventListener('input', renderMergeSources);
+mergeDestinationSearch.addEventListener('input', renderMergeDestinations);
 mergeForm.addEventListener('submit', async event => {
   event.preventDefault();
   const destination = mergeGroups.find(group => group.key === mergeDestination.value);
@@ -489,9 +515,11 @@ function renderMergeSuggestions() {
     review.addEventListener('click', () => {
       suggestedMerge = true;
       mergeGroups = pair;
-      mergeSource.closest('label').hidden = true;
+      mergeForm.reset();
+      mergeDestination.value = '';
+      document.querySelector('#merge-source-fields').hidden = true;
       mergeSource.required = false;
-      mergeOptions(mergeDestination, pair);
+      renderMergeDestinations();
       mergeMessage.textContent = '';
       mergeSuggestionsDialog.close();
       mergeDialog.showModal();

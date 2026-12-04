@@ -194,8 +194,8 @@
   <dialog id="merge-items" aria-labelledby="merge-title">
     <form>
       <h2 id="merge-title">Merge items</h2>
-      <label>Item to rename<select name="source" required></select></label>
-      <label>Keep this name<select name="destination" required></select></label>
+      <div id="merge-source-fields"><label>Search source items<input name="sourceSearch" type="search"></label><label>Item to rename<select name="source" required></select></label></div>
+      <label>Search destination items<input name="destinationSearch" type="search"></label><label>Keep this name<select name="destination" required></select></label>
       <p>Updates past purchases and remembers both items for future receipts.</p>
       <p id="merge-message" role="status"></p>
       <button type="submit" class="primary-button">Merge</button>
