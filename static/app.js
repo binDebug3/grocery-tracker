@@ -216,7 +216,6 @@ async function loadHome() {
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
       metric('Spent this month', money(thisMonth.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${thisMonth.length} confirmed ${thisMonth.length === 1 ? 'trip' : 'trips'}`),
       metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(activeReceipts.find(receipt => receipt.status !== 'confirmed').id) : null),
-      metric('Saved receipts', String(activeReceipts.length), 'View archive →', () => showView('receipts')),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
     if (!activeReceipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
