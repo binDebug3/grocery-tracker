@@ -185,17 +185,17 @@ function itemRows(source) {
   return source.flatMap(purchase => purchase.items.map(item => ({...item, merchant: purchase.merchant, purchased_at: purchase.purchased_at, receipt_id: purchase.id})));
 }
 
-function renderBars(target, rows, emptyDetail, onUncategorized) {
+function renderBars(target, rows, emptyDetail, onCategory) {
   target.replaceChildren();
   if (!rows.length) { target.append(emptyState('No data yet.', emptyDetail)); return; }
   const maximum = Math.max(...rows.map(row => row.total), 1);
-  for (const row of rows.slice(0, 7)) {
-    const actionable = row.name === 'Uncategorized' && onUncategorized;
+  for (const row of onCategory ? rows : rows.slice(0, 7)) {
+    const actionable = !!onCategory;
     const block = document.createElement(actionable ? 'button' : 'div'); block.className = 'bar-block';
     if (actionable) {
       block.type = 'button';
       block.classList.add('category-action');
-      block.addEventListener('click', onUncategorized);
+      block.addEventListener('click', () => onCategory(row.name));
     }
     const text = document.createElement('div'); text.className = 'bar-label'; text.append(label(row.name)); text.append(label(money(row.total))); block.append(text);
     const track = document.createElement('div'); track.className = 'bar-track'; const fill = document.createElement('div'); fill.className = 'bar-fill'; fill.style.width = `${Math.max(2, row.total / maximum * 100)}%`; track.append(fill); block.append(track); target.append(block);
@@ -252,25 +252,31 @@ async function saveInsightItems(field, items, value) {
 }
 
 const uncategorizedDialog = document.querySelector('#uncategorized-purchases');
-const categorizePurchases = document.querySelector('#categorize-purchases');
 const uncategorizedStatus = document.querySelector('#uncategorized-status');
-function openUncategorized() {
+let selectedInsightCategory = 'Uncategorized';
+function openInsightCategory(category) {
+  selectedInsightCategory = category;
+  document.querySelector('#uncategorized-title').textContent = category;
+  renderInsightCategories();
   uncategorizedStatus.textContent = '';
   uncategorizedDialog.showModal();
 }
-categorizePurchases.addEventListener('click', openUncategorized);
+
 document.querySelector('#close-uncategorized').addEventListener('click', () => uncategorizedDialog.close());
 
 function renderInsightCategories(refreshList = true) {
   const items = itemRows(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)));
   const totals = totalsBy(items, item => item.category, item => item.price_cents);
-  renderBars(document.querySelector('#category-chart'), totals, 'Add item lines to confirmed receipts.', openUncategorized);
-  const pending = items.filter(item => !item.category || item.category === 'Uncategorized');
-  categorizePurchases.hidden = !pending.length || totals.slice(0, 7).some(group => group.name === 'Uncategorized');
-  categorizePurchases.textContent = `Categorize purchases (${pending.length})`;
+  renderBars(document.querySelector('#category-chart'), totals, 'Add item lines to confirmed receipts.', openInsightCategory);
+  const pending = items
+    .filter(item => (item.category || 'Uncategorized') === selectedInsightCategory)
+    .sort((left, right) => right.price_cents - left.price_cents || left.name.localeCompare(right.name));
+  const count = pending.length;
+  document.querySelector('#category-summary').textContent =
+    `${count} ${count === 1 ? 'purchase' : 'purchases'} · ${money(pending.reduce((sum, item) => sum + item.price_cents, 0))}`;
   const list = document.querySelector('#uncategorized-list');
-  if (!pending.length) list.replaceChildren(label('All purchases in this period are categorized.'));
-  if (!refreshList || !pending.length) return;
+  if (!count) list.replaceChildren(label('No purchases in this category for the selected period.'));
+  if (!refreshList || !count) return;
 
   list.replaceChildren();
   for (const item of pending) {
@@ -281,7 +287,7 @@ function renderInsightCategories(refreshList = true) {
     picker.setAttribute('aria-label', `Category for ${item.name}`);
     picker.append(new Option('Choose category', ''));
     for (const category of categories) {
-      if (category !== 'Uncategorized') picker.append(new Option(category));
+      if (category !== selectedInsightCategory) picker.append(new Option(category));
     }
     picker.addEventListener('change', async () => {
       if (!picker.value) return;
