@@ -37,7 +37,7 @@
         </section>
         <section class="surface home-upload" id="home-upload" aria-labelledby="upload-title" hidden></section>
         <div class="metric-grid" id="home-metrics"></div>
-        <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
+        <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2 id="home-category-title">Categories this month</h2></div></div><div id="home-categories"></div></section></div>
       </section>
       <section id="receipts-view" class="view" hidden>
         <div class="toolbar"><label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label><label>Status<select id="receipt-status-filter"><option value="all">All receipts</option><option value="needs-review">Needs review</option><option value="confirmed">Confirmed</option><option value="trash">Trash</option></select></label></div>
@@ -114,6 +114,10 @@
         <section class="surface settings-appearance">
           <h2>Appearance</h2>
           <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        </section>
+        <section class="surface">
+          <h2>Home</h2>
+          <label>Spending period<select id="home-period"><option value="month">This month</option><option value="weeks">Last four weeks</option><option value="all">All time</option></select></label>
         </section>
         <section class="surface settings-ai" id="settings-ai" hidden>
           <h2>AI assistance</h2>

@@ -159,9 +159,23 @@ function purchaseDate(purchase) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function currentMonth() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+const homePeriod = document.querySelector('#home-period');
+try {
+  const saved = localStorage.getItem('grocery-home-period');
+  if ([...homePeriod.options].some(option => option.value === saved)) homePeriod.value = saved;
+} catch (_) { /* Use the default period. */ }
+homePeriod.addEventListener('change', () => {
+  try { localStorage.setItem('grocery-home-period', homePeriod.value); } catch (_) { /* Apply for this visit. */ }
+});
+
+function homePeriodPurchases(source, period, today = new Date()) {
+  if (period === 'all') return source;
+  const cutoff = new Date(today.getFullYear(), today.getMonth(), period === 'month' ? 1 : today.getDate() - 27);
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  return source.filter(purchase => {
+    const date = purchaseDate(purchase);
+    return date && date >= cutoff && date < end;
+  });
 }
 
 function inPeriod(purchase, period) {
@@ -214,17 +228,20 @@ function renderBars(target, rows, emptyDetail, onCategory) {
 async function loadHome() {
   try {
     [receipts, purchases] = await Promise.all([request('/api/receipts'), request('/api/insights')]);
-    const thisMonth = purchases.filter(purchase => (purchase.purchased_at || '').startsWith(currentMonth()));
+    const period = homePeriod.value;
+    const periodLabel = homePeriod.selectedOptions[0].textContent;
+    const periodPurchases = homePeriodPurchases(purchases, period);
+    document.querySelector('#home-category-title').textContent = `Categories · ${periodLabel}`;
     const activeReceipts = receipts.filter(receipt => !receipt.deleted_at);
     const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
-      metric('Spent this month', money(thisMonth.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${thisMonth.length} confirmed ${thisMonth.length === 1 ? 'trip' : 'trips'}`),
+      metric(`Spent · ${periodLabel}`, money(periodPurchases.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${periodPurchases.length} confirmed ${periodPurchases.length === 1 ? 'trip' : 'trips'}`),
       metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(activeReceipts.find(receipt => receipt.status !== 'confirmed').id) : null),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
     if (!activeReceipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
     else activeReceipts.slice(0, 3).forEach(receipt => recent.append(receiptRow(receipt)));
-    renderBars(document.querySelector('#home-categories'), totalsBy(itemRows(thisMonth), item => item.category, item => item.price_cents), 'Confirm item details to see category spending.');
+    renderBars(document.querySelector('#home-categories'), totalsBy(itemRows(periodPurchases), item => item.category, item => item.price_cents), 'Confirm item details to see category spending.');
   } catch (error) { document.querySelector('#home-metrics').textContent = error.message; }
 }
 
