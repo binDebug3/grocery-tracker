@@ -546,3 +546,6 @@
   background-color: light-dark(#daecd9, #2c4735);
   box-shadow: inset 0 0 0 1px light-dark(#a1c49e, #638d70);
 }
+
+.page-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.topbar #back-view { margin: 0; padding: 6px 0; }
