@@ -760,7 +760,8 @@ async function loadInsights() {
     document.querySelector('#insights-coverage').textContent = `${dated} dated of ${selected.length} confirmed receipts`;
     document.querySelector('#insight-metrics').replaceChildren(
       metric('Purchase total', money(totals), `${selected.length} confirmed receipts`),
-      metric('Saved items', String(categorized.length), 'Across selected receipts'),
+      metric('Items', String(categorized.length), 'Across selected receipts'),
+      metric('Categories', String(new Set(categorized.map(item => item.category || 'Uncategorized')).size), 'With purchases'),
       metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size), 'Based on saved store names'),
     );
     renderInsightCategories();
