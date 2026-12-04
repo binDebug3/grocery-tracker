@@ -746,3 +746,26 @@
   color: light-dark(#214e33, #e0f7e5);
   border: 1px solid light-dark(#a5bfa8, #638a70);
 }
+
+#batch-upload {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid light-dark(#bdcebc, var(--dark-border));
+  border-radius: 10px;
+  background: light-dark(#f0f5ee, var(--dark-panel));
+  font-size: 13px;
+}
+.batch-status { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+#batch-details summary { cursor: pointer; margin-top: 4px; }
+#batch-results { margin: 8px 0 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
+#batch-results li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+#batch-results img { width: 36px; height: 42px; object-fit: contain; }
+.batch-photo-status { display: block; color: light-dark(#526653, var(--dark-muted)); }
+#receipt-preview { max-height: 260px; overflow: auto; }

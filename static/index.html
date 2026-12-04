@@ -26,6 +26,16 @@
         <button class="upload-button" id="open-upload" hidden>＋ Add receipt</button>
       </header>
       <div id="upload-progress" class="processing-banner" role="status" hidden>Saving receipt photo…</div>
+      <section id="batch-upload" aria-label="Receipt batch" hidden>
+        <div class="batch-status">
+          <span id="batch-summary" role="status"></span>
+          <button type="button" class="plain-link" id="batch-next" hidden>Next receipt →</button>
+        </div>
+        <details id="batch-details">
+          <summary>View photos</summary>
+          <ul id="batch-results"></ul>
+        </details>
+      </section>
       <section id="home-view" class="view">
         <section id="tracker-picker" class="surface settings-trackers" aria-labelledby="tracker-picker-title">
           <h2 id="tracker-picker-title">Trackers</h2>
@@ -255,14 +265,14 @@
         <button type="button" class="close-button" id="close-upload" aria-label="Close">×</button>
       </div>
       <div class="photo-picker">
-        <strong>Receipt photo</strong>
+        <strong id="receipt-photo-label">Receipt photo</strong>
         <div id="receipt-preview" class="selected-photo-grid"></div>
         <div class="photo-actions" role="group" aria-label="Receipt photo">
           <button type="button" data-file-input="receipt-camera">Take photo</button>
           <button type="button" data-file-input="receipt-library">Choose from library</button>
         </div>
         <input id="receipt-camera" type="file" accept="image/*" capture="environment" data-photo-target="receipt" hidden>
-        <input id="receipt-library" type="file" accept="image/*" data-photo-target="receipt" hidden>
+        <input id="receipt-library" type="file" accept="image/*" multiple data-photo-target="receipt" hidden>
       </div>
       <details id="groceries-picker">
         <summary>Add grocery photo (optional)</summary>

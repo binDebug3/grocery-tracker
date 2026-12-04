@@ -42,8 +42,10 @@ let receipts = [];
 let purchases = [];
 let ruleSuggestions = {merchant: [], match_text: [], name: []};
 const catalogRequests = new Set();
-const selectedPhotos = {receipt: null, groceries: null};
-const selectedPhotoUrls = {receipt: null, groceries: null};
+const selectedPhotos = {receipt: [], groceries: []};
+const selectedPhotoUrls = {receipt: [], groceries: []};
+let receiptBatch = [];
+let batchUploading = false;
 
 let currentPage = null;
 let receiptOpenVersion = 0;
@@ -77,6 +79,7 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   homeUpload.hidden = !onHome;
   (onHome ? homeUpload : dialog).append(uploadForm);
   closeUpload.hidden = onHome;
+  renderReceiptBatch();
   const upload = document.querySelector('#open-upload');
   upload.hidden = name === 'home';
   upload.textContent = name === 'review' ? '＋ New receipt' : '＋ Add receipt';
@@ -2070,28 +2073,48 @@ imageDialog.addEventListener('keydown', event => {
   if (event.key === '-') scaleViewer(viewerScale / 1.25);
 });
 document.addEventListener('paste', event => {
-  if ((!dialog.open && homeUpload.hidden) || imageDialog.open) return;
+  if ((!dialog.open && homeUpload.hidden) || imageDialog.open || batchUploading) return;
   const image = [...event.clipboardData.files].find(file => file.type.startsWith('image/'));
   if (!image) return;
   event.preventDefault();
-  selectedPhotos.receipt = image;
+  selectedPhotos.receipt = [image];
   renderSelectedPhoto('receipt');
 });
 function renderSelectedPhoto(target) {
-  const preview = document.querySelector(`#${target}-preview`); preview.replaceChildren();
-  const file = selectedPhotos[target];
-  if (target === 'receipt') document.querySelector('#upload-form [type=submit]').hidden = !file;
-  if (selectedPhotoUrls[target]) URL.revokeObjectURL(selectedPhotoUrls[target]);
-  selectedPhotoUrls[target] = file ? URL.createObjectURL(file) : null;
-  if (!file) return;
-  const tile = document.createElement('div'); tile.className = 'selected-photo';
-  const open = document.createElement('button'); open.type = 'button'; open.className = 'selected-photo-open'; open.setAttribute('aria-label', `Open selected ${target} photo`);
-  const image = document.createElement('img'); image.src = selectedPhotoUrls[target]; image.alt = file.name; open.append(image);
-  const name = document.createElement('span'); name.textContent = file.name; open.append(name);
-  open.addEventListener('click', () => openImage(selectedPhotoUrls[target], `Selected ${target} photo`));
-  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove'; remove.textContent = '×'; remove.setAttribute('aria-label', `Remove selected ${target} photo`);
-  remove.addEventListener('click', () => { selectedPhotos[target] = null; renderSelectedPhoto(target); });
-  tile.append(open, remove); preview.append(tile);
+  const preview = document.querySelector(`#${target}-preview`);
+  preview.replaceChildren();
+  const files = selectedPhotos[target];
+  if (target === 'receipt') {
+    const submit = uploadForm.querySelector('[type=submit]');
+    submit.hidden = !files.length;
+    submit.textContent = files.length > 1 ? `Upload & parse ${files.length} receipts` : 'Parse receipt';
+    document.querySelector('#receipt-photo-label').textContent = files.length > 1 ? 'Receipt photos' : 'Receipt photo';
+    document.querySelector('#groceries-picker').hidden = files.length > 1;
+  }
+  for (const url of selectedPhotoUrls[target]) URL.revokeObjectURL(url);
+  selectedPhotoUrls[target] = files.map(file => URL.createObjectURL(file));
+  for (const [index, file] of files.entries()) {
+    const url = selectedPhotoUrls[target][index];
+    const tile = document.createElement('div'); tile.className = 'selected-photo';
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'selected-photo-open';
+    open.setAttribute('aria-label', `Preview ${file.name}`);
+    const image = document.createElement('img'); image.src = url; image.alt = '';
+    open.append(image, label(file.name));
+    open.addEventListener('click', () => openImage(url, file.name));
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove'; remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${file.name}`);
+    remove.addEventListener('click', () => { files.splice(index, 1); renderSelectedPhoto(target); });
+    tile.append(open, remove); preview.append(tile);
+  }
+}
+
+function clearSelectedPhotos() {
+  uploadForm.reset();
+  document.querySelector('#groceries-picker').open = false;
+  for (const target of Object.keys(selectedPhotos)) {
+    selectedPhotos[target] = [];
+    renderSelectedPhoto(target);
+  }
 }
 
 document.querySelectorAll('[data-file-input]').forEach(button => {
@@ -2101,10 +2124,10 @@ document.querySelectorAll('[data-file-input]').forEach(button => {
 });
 document.querySelectorAll('[data-photo-target]').forEach(input => {
   input.addEventListener('change', () => {
-    const file = input.files[0];
-    if (!file) return;
+    const files = [...input.files];
+    if (!files.length || batchUploading) return;
     const target = input.dataset.photoTarget;
-    selectedPhotos[target] = file;
+    selectedPhotos[target] = files;
     input.value = '';
     renderSelectedPhoto(target);
   });
@@ -2119,11 +2142,134 @@ function chooseDuplicateUpload() {
   });
 }
 
+const batchPanel = document.querySelector('#batch-upload');
+const batchNext = document.querySelector('#batch-next');
+const batchResults = document.querySelector('#batch-results');
+const maxPhotoSize = 15 * 1024 * 1024;
+
+function nextBatchReceipt(excludeId) {
+  const current = receiptBatch.findIndex(entry => entry.id && entry.id === excludeId);
+  return receiptBatch.slice(current + 1).find(entry => entry.state === 'new' && !entry.reviewed);
+}
+
+function renderReceiptBatch() {
+  batchPanel.hidden = !receiptBatch.length || (views.home.hidden && views.review.hidden);
+  if (!receiptBatch.length) return;
+  const counts = {waiting: 0, uploading: 0, new: 0, duplicate: 0, failed: 0};
+  for (const entry of receiptBatch) {
+    counts[entry.state]++;
+    const status = entry.row.querySelector('.batch-photo-status');
+    status.textContent = entry.reviewed ? 'Reviewed' : {
+      waiting: 'Waiting', uploading: 'Uploading', new: entry.warning || 'Saved for review',
+      duplicate: 'Duplicate photo', failed: entry.warning,
+    }[entry.state];
+    const retry = entry.row.querySelector('.batch-retry');
+    retry.hidden = entry.state !== 'failed' || entry.file.size > maxPhotoSize;
+    retry.disabled = batchUploading;
+    entry.row.querySelector('.batch-open').hidden = !entry.id;
+  }
+  const waiting = counts.waiting + counts.uploading;
+  const summary = [
+    `${receiptBatch.length} selected`, `${counts.new} new`, `${counts.duplicate} duplicates`, `${counts.failed} failed`,
+  ];
+  if (waiting) summary.push(`${waiting} remaining`);
+  document.querySelector('#batch-summary').textContent = summary.join(' · ');
+  batchNext.hidden = !nextBatchReceipt(views.review.hidden ? null : currentReceipt?.id);
+  batchNext.textContent = views.review.hidden ? 'Review receipts →' : 'Next receipt →';
+}
+
+function startReceiptBatch(files) {
+  for (const entry of receiptBatch) URL.revokeObjectURL(entry.url);
+  receiptBatch = files.map(file => {
+    const entry = {file, url: URL.createObjectURL(file), state: 'waiting'};
+    const row = document.createElement('li');
+    const thumbnail = document.createElement('img');
+    thumbnail.src = entry.url;
+    thumbnail.alt = '';
+    thumbnail.loading = 'lazy';
+    const name = document.createElement('div');
+    name.append(label(file.name), label('', 'batch-photo-status'));
+    const open = document.createElement('button');
+    open.type = 'button'; open.className = 'plain-link batch-open'; open.textContent = 'Open receipt';
+    open.setAttribute('aria-label', `Open receipt for ${file.name}`);
+    open.addEventListener('click', () => openReceipt(entry.id));
+    const retry = document.createElement('button');
+    retry.type = 'button'; retry.className = 'plain-link batch-retry'; retry.textContent = 'Retry';
+    retry.setAttribute('aria-label', `Retry ${file.name}`);
+    retry.addEventListener('click', () => { if (!batchUploading) runReceiptBatch([entry]); });
+    row.append(thumbnail, name, open, retry);
+    entry.row = row;
+    return entry;
+  });
+  batchResults.replaceChildren(...receiptBatch.map(entry => entry.row));
+  document.querySelector('#batch-details').open = false;
+}
+
+async function uploadReceiptBatchEntries(entries, onChange) {
+  for (const entry of entries) {
+    entry.state = 'uploading';
+    onChange(entry);
+    try {
+      if (entry.file.size > maxPhotoSize) throw new Error('Image is over 15 MB.');
+      const payload = {receipt_image: await readFile(entry.file)};
+      const receipt = await request('/api/receipts', {method: 'POST', body: JSON.stringify(payload)});
+      Object.assign(entry, {state: 'new', id: receipt.id, warning: receipt.warning});
+    } catch (error) {
+      if (error.details?.code === 'duplicate_photo' && error.details.receipt_id) {
+        Object.assign(entry, {state: 'duplicate', id: error.details.receipt_id, warning: ''});
+      } else {
+        Object.assign(entry, {state: 'failed', warning: error.message});
+      }
+    }
+    onChange(entry);
+  }
+}
+
+async function runReceiptBatch(entries, openFirst = false) {
+  const origin = currentPage;
+  const reviewVersion = receiptOpenVersion;
+  const upload = document.querySelector('#open-upload');
+  const controls = [upload, ...uploadForm.querySelectorAll('[type=submit], [data-file-input]')];
+  batchUploading = true;
+  for (const control of controls) control.disabled = true;
+  let opened = false;
+  try {
+    await uploadReceiptBatchEntries(entries, entry => {
+      renderReceiptBatch();
+      if (openFirst && !opened && entry.state === 'new' && currentPage === origin
+          && receiptOpenVersion === reviewVersion && !dialog.open) {
+        opened = true;
+        void openReceipt(entry.id);
+      }
+    });
+  } finally {
+    batchUploading = false;
+    for (const control of controls) control.disabled = false;
+    renderReceiptBatch();
+    if (!views.home.hidden) void loadHome();
+    if (!views.receipts.hidden) void loadReceipts();
+  }
+}
+
+batchNext.addEventListener('click', () => {
+  const next = nextBatchReceipt(views.review.hidden ? null : currentReceipt?.id);
+  if (next) openReceipt(next.id);
+});
+
 document.querySelector('#upload-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget; const message = document.querySelector('#upload-message'); const button = form.querySelector('[type=submit]');
-  const receipt = selectedPhotos.receipt; const groceries = selectedPhotos.groceries;
+  if (button.disabled || batchUploading) return;
+  const [receipt] = selectedPhotos.receipt; const [groceries] = selectedPhotos.groceries;
+  if (selectedPhotos.receipt.length > 1) {
+    message.textContent = '';
+    startReceiptBatch(selectedPhotos.receipt);
+    clearSelectedPhotos();
+    dialog.close();
+    void runReceiptBatch(receiptBatch, true);
+    return;
+  }
   if (!receipt) { message.textContent = 'Choose or take a receipt photo.'; return; }
-  if (receipt.size > 15 * 1024 * 1024 || (groceries && groceries.size > 15 * 1024 * 1024)) { message.textContent = 'Each image must be under 15 MB.'; return; }
+  if (receipt.size > maxPhotoSize || (groceries && groceries.size > maxPhotoSize)) { message.textContent = 'Each image must be under 15 MB.'; return; }
   button.disabled = true; message.textContent = ''; dialog.close();
   document.querySelector('#upload-progress').hidden = false;
   document.querySelector('#open-upload').disabled = true;
@@ -2144,8 +2290,7 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
         return;
       }
     }
-    form.reset(); document.querySelector('#groceries-picker').open = false;
-    selectedPhotos.receipt = null; selectedPhotos.groceries = null; renderSelectedPhoto('receipt'); renderSelectedPhoto('groceries');
+    clearSelectedPhotos();
     await openReceipt(result.id);
     if (result.warning && currentReceipt?.id === result.id && currentReceipt.status === 'uploaded') {
       document.querySelector('#processing-banner').textContent = result.warning;
@@ -2176,6 +2321,12 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
     reviewFormDirty = false;
     if (views.review.hidden) return;
     if (!wasConfirmed) {
+      const entry = receiptBatch.find(photo => photo.state === 'new' && photo.id === receiptId);
+      if (entry) {
+        entry.reviewed = true;
+        const next = nextBatchReceipt(receiptId);
+        if (next) { await openReceipt(next.id); return; }
+      }
       currentReceipt = null;
       showView('home');
       return;

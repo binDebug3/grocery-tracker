@@ -16,10 +16,20 @@ review in `receipt_parse_comparisons`. Existing confirmed receipts have no
 original parser snapshot unless one was recorded, and older unconfirmed
 receipts can capture a baseline from saved OCR when first confirmed.
 
+## Batch receipt uploads
+
+Use **Choose from library** to select several receipt photos and remove
+any extras before submitting. Each new receipt is queued independently.
+The first new receipt opens for review as soon as it is saved. The batch
+summary on Home and in review shows new, duplicate, and failed uploads.
+Expand **View photos** to open an existing receipt or retry a failed upload.
+An optional grocery photo is available with a single receipt.
+
 ## Duplicate receipts
 
-Uploading the same photo in a tracker offers **Open existing receipt** or
-**Upload anyway**, even if the file was renamed. After parsing, a matching
+A single upload of the same photo offers **Open existing receipt** or
+**Upload anyway**, even if the file was renamed. Batch uploads skip exact
+photo duplicates. After parsing, a matching
 store, purchase date, and total shows a **Possible duplicate** warning.
 **Compare receipts** shows both photos. **Keep both** saves the decision
 for that pair in the tracker.
