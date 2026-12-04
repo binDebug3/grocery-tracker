@@ -490,3 +490,14 @@
   color: light-dark(#704508, #ffda92);
   border-color: light-dark(#d9ad61, #8a6636);
 }
+
+.item-editor.item-dragging {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  background-color: light-dark(#fff, var(--dark-panel));
+  box-shadow: 0 6px 18px #0003;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .item-editor.item-dragging { transform: translateY(-2px) rotate(-0.7deg); }
+}

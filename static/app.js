@@ -881,21 +881,47 @@ function itemDragHandle(editor) {
     const pointer = event.pointerId;
     const listeners = new AbortController();
     const options = {signal: listeners.signal};
+    let dragging = false;
     let moved = false;
+    let frame;
     const startY = event.clientY;
+    let point = event;
     list.setPointerCapture(pointer);
-    list.addEventListener('pointermove', movement => {
-      if (movement.pointerId !== pointer || (!moved && Math.abs(movement.clientY - startY) < 6)) return;
-      const target = document.elementFromPoint(movement.clientX, movement.clientY)?.closest('.item-editor');
+    function reorder() {
+      const target = document.elementFromPoint(point.clientX, point.clientY)?.closest('.item-editor');
       if (!target || target === editor || target.parentElement !== list) return;
-      if (editor.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) target.after(editor);
+      const movingDown = editor.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING;
+      const bounds = target.getBoundingClientRect();
+      if ((point.clientY > bounds.top + bounds.height / 2) !== !!movingDown) return;
+      if (movingDown) target.after(editor);
       else target.before(editor);
       moved = true;
-      editor.classList.add('item-dragging');
+    }
+    function scrollAtEdge() {
+      const edge = 64;
+      const offset = point.clientY < edge ? point.clientY - edge
+        : Math.max(0, point.clientY - (window.innerHeight - edge));
+      if (offset) {
+        window.scrollBy(0, Math.max(-8, Math.min(8, offset / 8)));
+        reorder();
+      }
+      frame = requestAnimationFrame(scrollAtEdge);
+    }
+    list.addEventListener('pointermove', movement => {
+      if (movement.pointerId !== pointer) return;
+      point = movement;
+      if (!dragging) {
+        if (Math.abs(point.clientY - startY) < 6) return;
+        dragging = true;
+        editor.classList.add('item-dragging');
+        frame = requestAnimationFrame(scrollAtEdge);
+      }
+      reorder();
     }, options);
     list.addEventListener('lostpointercapture', lost => {
       if (lost.pointerId !== pointer) return;
       listeners.abort();
+      cancelAnimationFrame(frame);
       editor.classList.remove('item-dragging');
       if (moved) saveOrder();
     }, options);
