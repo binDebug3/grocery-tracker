@@ -1140,12 +1140,15 @@ function updateReceiptCheck() {
   if (!prices.length || total === null || prices.includes(null)) { summary.textContent = 'Totals need item prices and a receipt total'; detail.textContent = ''; panel.dataset.state = 'pending'; return; }
   const subtotal = prices.reduce((sum, price) => sum + price, 0);
   const expected = subtotal + (tax || 0);
-  const difference = total - expected;
+  const difference = expected - total;
   const taxText = tax === null ? 'tax unknown' : `tax ${money(tax)}`;
   const printedSubtotal = currentReceipt?.suggestions?.subtotal_cents;
   const subtotalDifference = printedSubtotal == null ? 0 : subtotal - printedSubtotal;
-  summary.textContent = difference || subtotalDifference ? `Check totals · ${money(Math.abs(difference || subtotalDifference))} difference` : tax === null ? 'Check tax against receipt' : '✓ Matches receipt total';
-  detail.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ' · Check discounts or fees' : ''}${subtotalDifference ? ` · Printed subtotal differs by ${money(Math.abs(subtotalDifference))}` : ''}`;
+  const direction = amount => `${money(Math.abs(amount))} ${amount > 0 ? 'over' : 'under'}`;
+  summary.textContent = difference ? `Check totals · ${direction(difference)} receipt total`
+    : subtotalDifference ? `Check totals · ${direction(subtotalDifference)} printed subtotal`
+    : tax === null ? 'Check tax against receipt' : '✓ Matches receipt total';
+  detail.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ' · Check discounts or fees' : ''}${subtotalDifference ? ` · Items are ${direction(subtotalDifference)} printed subtotal` : ''}`;
   const previousState = panel.dataset.state;
   panel.dataset.state = difference || subtotalDifference ? 'mismatch' : tax === null ? 'pending' : 'match';
   if (panel.dataset.state === 'mismatch') panel.open = true;
