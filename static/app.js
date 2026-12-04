@@ -1980,6 +1980,12 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   button.disabled = true;
   try {
     await request(`/api/receipts/${receiptId}`, {method: 'PUT', body: JSON.stringify(payload)});
+    // Back can restore a product page without fetching Insights again.
+    const savedPurchase = purchases.find(purchase => purchase.id === receiptId);
+    if (savedPurchase) savedPurchase.merchant = payload.merchant;
+    const savedReceipt = receipts.find(receipt => receipt.id === receiptId);
+    if (savedReceipt) savedReceipt.merchant = payload.merchant;
+
     try { localStorage.removeItem(draftKey(receiptId)); } catch (_) { /* Server draft was cleared. */ }
     if (currentReceipt?.id !== receiptId) return;
     clearTimeout(draftSaveTimer);
