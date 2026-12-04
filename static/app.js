@@ -220,7 +220,10 @@ function renderBars(target, rows, emptyDetail, onCategory) {
       block.classList.add('category-action');
       block.addEventListener('click', () => onCategory(row.name));
     }
-    const text = document.createElement('div'); text.className = 'bar-label'; text.append(label(row.name)); text.append(label(money(row.total))); block.append(text);
+    const text = document.createElement('div'); text.className = 'bar-label';
+    const amount = row.count === undefined ? money(row.total)
+      : `${money(row.total)} · ${row.count} ${row.count === 1 ? 'item' : 'items'}`;
+    text.append(label(row.name), label(amount)); block.append(text);
     const track = document.createElement('div'); track.className = 'bar-track'; const fill = document.createElement('div'); fill.className = 'bar-fill'; fill.style.width = `${Math.max(2, row.total / maximum * 100)}%`; track.append(fill); block.append(track); target.append(block);
   }
 }
@@ -291,7 +294,13 @@ document.querySelector('#close-uncategorized').addEventListener('click', () => u
 
 function renderInsightCategories(refreshList = true) {
   const items = itemRows(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)));
+  const counts = new Map();
+  for (const item of items) {
+    const category = item.category || 'Uncategorized';
+    counts.set(category, (counts.get(category) || 0) + 1);
+  }
   const totals = totalsBy(items, item => item.category, item => item.price_cents);
+  for (const group of totals) group.count = counts.get(group.name);
   renderBars(document.querySelector('#category-chart'), totals, 'Add item lines to confirmed receipts.', openInsightCategory);
   const pending = items
     .filter(item => (item.category || 'Uncategorized') === selectedInsightCategory)
@@ -307,15 +316,25 @@ function renderInsightCategories(refreshList = true) {
   for (const item of pending) {
     const row = document.createElement('div'); row.className = 'uncategorized-row';
     const name = document.createElement('div');
-    name.append(label(item.name), label([item.merchant, item.purchased_at].filter(Boolean).join(' · '), 'insight-item-date'));
+    const receipt = document.createElement('button');
+    receipt.type = 'button';
+    receipt.className = 'plain-link category-receipt-link';
+    receipt.textContent = item.name;
+    receipt.title = 'Open source receipt';
+    receipt.addEventListener('click', () => {
+      uncategorizedDialog.close();
+      openReceipt(item.receipt_id);
+    });
+    name.append(receipt, label([item.merchant, item.purchased_at].filter(Boolean).join(' · '), 'insight-item-date'));
     const picker = document.createElement('select');
     picker.setAttribute('aria-label', `Category for ${item.name}`);
-    picker.append(new Option('Choose category', ''));
-    for (const category of categories) {
-      if (category !== selectedInsightCategory) picker.append(new Option(category));
+    const currentCategory = item.category || 'Uncategorized';
+    for (const category of new Set([currentCategory, ...categories])) {
+      picker.append(new Option(category));
     }
+    picker.value = currentCategory;
     picker.addEventListener('change', async () => {
-      if (!picker.value) return;
+      if (picker.value === currentCategory) return;
       picker.disabled = true;
       uncategorizedStatus.textContent = '';
       try {
@@ -331,7 +350,7 @@ function renderInsightCategories(refreshList = true) {
         if (document.querySelector('#spending-group').value === 'category') renderSpendingChart();
         uncategorizedStatus.textContent = `${item.name} moved to ${picker.value}.`;
       } catch (error) {
-        picker.value = '';
+        picker.value = currentCategory;
         picker.disabled = false;
         uncategorizedStatus.textContent = error.message;
       }
@@ -431,27 +450,99 @@ function alphabeticalMergeOrder(left, right) {
 
 function mergeDestinations(source) {
   if (!source) return [];
-  const candidates = mergeGroups.filter(group => group.unit === source.unit && group.key !== source.key);
+  const candidates = mergeGroups.filter(group => group.key !== source.key);
   return candidates
     .map(group => ({group, distance: mergeNameDistance(source.name, group.name)}))
-    .sort((left, right) => left.distance - right.distance || alphabeticalMergeOrder(left.group, right.group))
+    .sort((left, right) =>
+      Number(right.group.unit === source.unit) - Number(left.group.unit === source.unit)
+      || left.distance - right.distance || alphabeticalMergeOrder(left.group, right.group)
+    )
     .map(({group}) => group);
 }
 
-const mergeSourceSearch = mergeForm.elements.sourceSearch;
-const mergeDestinationSearch = mergeForm.elements.destinationSearch;
+function mergePicker(field, choices, warning, onChange) {
+  const picker = document.querySelector(`#merge-${field}-fields`);
+  const input = mergeForm.elements[`${field}Search`];
+  const selection = mergeForm.elements[field];
+  const list = document.querySelector(`#merge-${field}-options`);
+  const toggle = picker.querySelector('button');
+  let options = [];
+  let active = -1;
 
-function mergeOptions(select, groups, query = '') {
-  const filter = query.trim().toLowerCase();
-  const selected = select.value;
-  select.replaceChildren(new Option('Choose an item', ''));
-  for (const group of groups) {
-    const text = `${group.name} · ${unitDescription(group.unit)}`;
-    if (group.key === selected || text.toLowerCase().includes(filter)) {
-      select.add(new Option(text, group.key));
-    }
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
   }
-  if ([...select.options].some(option => option.value === selected)) select.value = selected;
+
+  function select(group) {
+    selection.value = group.key;
+    input.value = group.name;
+    close();
+    onChange();
+  }
+
+  function show(query) {
+    list.replaceChildren();
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    const normalized = query.trim().toLowerCase();
+    options = choices().filter(group => group.name.toLowerCase().includes(normalized));
+    for (const [index, group] of options.entries()) {
+      const row = document.createElement('div');
+      row.id = `merge-${field}-option-${index}`;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(group.key === selection.value));
+      row.append(label(group.name), label(warning(group) || unitDescription(group.unit), 'merge-option-detail'));
+      row.addEventListener('click', () => { input.focus(); select(group); });
+      list.append(row);
+    }
+    if (!options.length) list.append(label('No matching items', 'merge-option-detail'));
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  input.addEventListener('input', () => {
+    selection.value = '';
+    onChange();
+    show(input.value);
+  });
+  toggle.addEventListener('click', () => {
+    input.focus();
+    if (list.hidden) show('');
+    else close();
+  });
+  picker.addEventListener('focusout', event => {
+    if (!picker.contains(event.relatedTarget)) close();
+  });
+  list.addEventListener('mousedown', event => event.preventDefault());
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !list.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) show('');
+      if (!options.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      active = active === -1 && step < 0 ? options.length - 1 : (active + step + options.length) % options.length;
+      const row = list.children[active];
+      input.setAttribute('aria-activedescendant', row.id);
+      for (const option of list.children) option.classList.toggle('active', option === row);
+      row.scrollIntoView({block: 'nearest'});
+    } else if (event.key === 'Enter' && !list.hidden) {
+      event.preventDefault();
+      if (active !== -1) select(options[active]);
+    }
+  });
+
+  return {
+    close,
+    reset() { selection.value = ''; input.value = ''; close(); },
+    enable(enabled) { input.disabled = !enabled; toggle.disabled = !enabled; },
+  };
 }
 
 function manualMergeGroups() {
@@ -466,37 +557,54 @@ function manualMergeGroups() {
   return [...groups.values()].sort(alphabeticalMergeOrder);
 }
 
-function renderMergeSources() {
-  const units = mergeGroups.map(group => group.unit);
-  mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)), mergeSourceSearch.value);
+function selectedMergeSource() {
+  return mergeGroups.find(group => group.key === mergeSource.value);
 }
 
-function renderMergeDestinations() {
-  const source = mergeGroups.find(group => group.key === mergeSource.value);
-  mergeOptions(mergeDestination, suggestedMerge ? mergeGroups : mergeDestinations(source), mergeDestinationSearch.value);
+function selectedMergeDestination() {
+  return mergeGroups.find(group => group.key === mergeDestination.value);
 }
 
-document.querySelector('#open-merge').addEventListener('click', () => {
-  suggestedMerge = false;
-  mergeForm.reset();
-  mergeSource.value = '';
-  mergeDestination.value = '';
-  document.querySelector('#merge-source-fields').hidden = false;
-  mergeSource.required = true;
-  mergeGroups = manualMergeGroups();
-  renderMergeSources();
-  renderMergeDestinations();
-  mergeMessage.textContent = '';
+function mergeUnitWarning(source, destination) {
+  return source && destination && source.unit !== destination.unit
+    ? `Different units · ${destination.unit} vs ${source.unit}`
+    : '';
+}
+
+const mergeSubmit = mergeForm.querySelector('[type="submit"]');
+function updateMergeSelection() {
+  const source = selectedMergeSource();
+  const destination = selectedMergeDestination();
+  const warning = mergeUnitWarning(source, destination);
+  mergeMessage.textContent = warning ? `${warning}. These items cannot be merged yet.` : '';
+  mergeSubmit.disabled = !destination || (!suggestedMerge && (!source || !!warning));
+  destinationPicker.enable(suggestedMerge || !!source);
+}
+
+const sourcePicker = mergePicker('source', () => mergeGroups, () => '', () => {
+  destinationPicker.reset();
+  updateMergeSelection();
+});
+const destinationPicker = mergePicker(
+  'destination',
+  () => suggestedMerge ? mergeGroups : mergeDestinations(selectedMergeSource()),
+  group => mergeUnitWarning(selectedMergeSource(), group),
+  updateMergeSelection,
+);
+
+function openMergePicker(groups, suggested) {
+  suggestedMerge = suggested;
+  mergeGroups = groups;
+  sourcePicker.reset();
+  destinationPicker.reset();
+  document.querySelector('#merge-source-fields').hidden = suggested;
+  updateMergeSelection();
   mergeDialog.showModal();
-});
+}
+
+document.querySelector('#open-merge').addEventListener('click', () => openMergePicker(manualMergeGroups(), false));
 document.querySelector('#cancel-merge').addEventListener('click', () => mergeDialog.close());
-mergeSource.addEventListener('change', () => {
-  mergeDestination.value = '';
-  mergeDestinationSearch.value = '';
-  renderMergeDestinations();
-});
-mergeSourceSearch.addEventListener('input', renderMergeSources);
-mergeDestinationSearch.addEventListener('input', renderMergeDestinations);
+mergeDialog.addEventListener('close', () => { sourcePicker.close(); destinationPicker.close(); });
 mergeForm.addEventListener('submit', async event => {
   event.preventDefault();
   const destination = mergeGroups.find(group => group.key === mergeDestination.value);
@@ -550,16 +658,8 @@ function renderMergeSuggestions() {
     const review = document.createElement('button');
     review.type = 'button'; review.className = 'secondary-button'; review.textContent = 'Review merge';
     review.addEventListener('click', () => {
-      suggestedMerge = true;
-      mergeGroups = pair;
-      mergeForm.reset();
-      mergeDestination.value = '';
-      document.querySelector('#merge-source-fields').hidden = true;
-      mergeSource.required = false;
-      renderMergeDestinations();
-      mergeMessage.textContent = '';
       mergeSuggestionsDialog.close();
-      mergeDialog.showModal();
+      openMergePicker(pair, true);
     });
     const dismiss = document.createElement('button');
     dismiss.type = 'button'; dismiss.className = 'plain-link'; dismiss.textContent = 'Dismiss';
@@ -617,8 +717,7 @@ document.querySelector('#close-merge-suggestions').addEventListener('click', () 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
   const mergeable = manualMergeGroups();
-  document.querySelector('#open-merge').hidden =
-    new Set(mergeable.map(group => group.unit)).size === mergeable.length;
+  document.querySelector('#open-merge').hidden = mergeable.length < 2;
   const filtered = productGroups(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
     .filter(group => group.observations.length >= 2 && group.name.toLowerCase().includes(document.querySelector('#product-search').value.trim().toLowerCase()));
   document.querySelector('#product-count').textContent = `${filtered.length} items`;
@@ -1005,48 +1104,92 @@ function itemDragHandle(editor) {
     const pointer = event.pointerId;
     const listeners = new AbortController();
     const options = {signal: listeners.signal};
-    let dragging = false;
-    let moved = false;
-    let frame;
-    const startY = event.clientY;
+    const original = editor.getBoundingClientRect();
+    const origin = editor.nextElementSibling;
+    const placeholder = document.createElement('div');
+    placeholder.className = 'item-drop-placeholder';
+    placeholder.setAttribute('aria-hidden', 'true');
+    placeholder.style.height = `${original.height}px`;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let point = event;
-    list.setPointerCapture(pointer);
-    function reorder() {
-      const target = document.elementFromPoint(point.clientX, point.clientY)?.closest('.item-editor');
-      if (!target || target === editor || target.parentElement !== list) return;
-      const movingDown = editor.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING;
-      const bounds = target.getBoundingClientRect();
-      if ((point.clientY > bounds.top + bounds.height / 2) !== !!movingDown) return;
-      if (movingDown) target.after(editor);
-      else target.before(editor);
-      moved = true;
+    let frame;
+    let dragging = false;
+    let cancelled = false;
+    let edgeSince = null;
+    let direction = 0;
+    let previousTime;
+
+    function movePlaceholder() {
+      const center = point.clientY - event.clientY + original.top + original.height / 2;
+      const rows = [...list.children].filter(row => row !== editor && row !== placeholder);
+      const listTop = list.getBoundingClientRect().top;
+      const next = rows.find(row => center < listTop + row.offsetTop + row.offsetHeight / 2) || null;
+      if ((placeholder.nextElementSibling === editor ? editor.nextElementSibling : placeholder.nextElementSibling) === next) return;
+      const before = rows.map(row => row.getBoundingClientRect().top);
+      list.insertBefore(placeholder, next);
+      if (reducedMotion) return;
+      rows.forEach((row, index) => {
+        row.getAnimations().forEach(animation => animation.cancel());
+        const shift = before[index] - row.getBoundingClientRect().top;
+        if (Math.abs(shift) > 1) row.animate(
+          [{transform: `translateY(${shift}px)`}, {transform: 'none'}],
+          {duration: 150, easing: 'ease-out'},
+        );
+      });
     }
-    function scrollAtEdge() {
-      const edge = 64;
-      const offset = point.clientY < edge ? point.clientY - edge
-        : Math.max(0, point.clientY - (window.innerHeight - edge));
-      if (offset) {
-        window.scrollBy(0, Math.max(-8, Math.min(8, offset / 8)));
-        reorder();
+
+    function followPointer(time) {
+      const bottom = Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight)
+        - (document.querySelector('.bottom-nav').offsetHeight || 0);
+      const zone = 70;
+      const topDepth = Math.max(0, zone - point.clientY);
+      const bottomDepth = Math.max(0, point.clientY - (bottom - zone));
+      const edgeDirection = topDepth ? -1 : bottomDepth ? 1 : 0;
+      if (edgeDirection !== direction) { direction = edgeDirection; edgeSince = time; }
+      if (direction && time - edgeSince > 130 && previousTime !== undefined) {
+        const depth = Math.min(1, Math.max(topDepth, bottomDepth) / zone);
+        const speed = 100 + 420 * depth * depth;
+        window.scrollBy(0, direction * speed * Math.min(32, time - previousTime) / 1000);
       }
-      frame = requestAnimationFrame(scrollAtEdge);
+      previousTime = time;
+      editor.style.transform = `translate(${point.clientX - event.clientX}px, ${point.clientY - event.clientY}px)${reducedMotion ? '' : ' rotate(-0.7deg)'}`;
+      movePlaceholder();
+      frame = requestAnimationFrame(followPointer);
     }
+
+    list.setPointerCapture(pointer);
     list.addEventListener('pointermove', movement => {
       if (movement.pointerId !== pointer) return;
       point = movement;
-      if (!dragging) {
-        if (Math.abs(point.clientY - startY) < 6) return;
-        dragging = true;
-        editor.classList.add('item-dragging');
-        frame = requestAnimationFrame(scrollAtEdge);
-      }
-      reorder();
+      if (dragging || Math.abs(point.clientY - event.clientY) < 6) return;
+      dragging = true;
+      editor.before(placeholder);
+      editor.classList.add('item-dragging');
+      Object.assign(editor.style, {top: `${original.top}px`, left: `${original.left}px`, width: `${original.width}px`});
+      frame = requestAnimationFrame(followPointer);
+    }, options);
+    list.addEventListener('pointercancel', movement => {
+      if (movement.pointerId === pointer) cancelled = true;
     }, options);
     list.addEventListener('lostpointercapture', lost => {
       if (lost.pointerId !== pointer) return;
       listeners.abort();
+      if (!dragging) return;
       cancelAnimationFrame(frame);
+      const held = editor.getBoundingClientRect();
+      const moved = !cancelled && (placeholder.nextElementSibling === editor
+        ? editor.nextElementSibling !== origin : placeholder.nextElementSibling !== origin);
+      if (!cancelled) placeholder.replaceWith(editor);
+      else placeholder.remove();
       editor.classList.remove('item-dragging');
+      for (const property of ['top', 'left', 'width', 'transform']) editor.style.removeProperty(property);
+      if (!reducedMotion) {
+        const dropped = editor.getBoundingClientRect();
+        editor.animate(
+          [{transform: `translate(${held.left - dropped.left}px, ${held.top - dropped.top}px)`}, {transform: 'none'}],
+          {duration: 140, easing: 'ease-out'},
+        );
+      }
       if (moved) saveOrder();
     }, options);
   });
@@ -1259,7 +1402,9 @@ function updateReceiptCheck() {
   const total = cents(form.elements.total.value);
   const tax = form.elements.tax.value === '' ? null : cents(form.elements.tax.value);
   const panel = document.querySelector('#receipt-check');
-  const summary = document.querySelector('#receipt-check-summary');
+  const summary = document.querySelector('#receipt-check-text');
+  const marker = document.querySelector('#receipt-check-marker');
+  marker.hidden = true;
   const detail = document.querySelector('#receipt-check-detail');
   if (!prices.length || total === null || prices.includes(null)) { summary.textContent = 'Totals need item prices and a receipt total'; detail.textContent = ''; panel.dataset.state = 'pending'; return; }
   const subtotal = prices.reduce((sum, price) => sum + price, 0);
@@ -1273,6 +1418,8 @@ function updateReceiptCheck() {
     : subtotalDifference ? `Check totals · ${direction(subtotalDifference)} printed subtotal`
     : tax === null ? 'Check tax against receipt' : '✓ Matches receipt total';
   detail.textContent = `Items ${money(subtotal)} + ${taxText} = ${money(expected)} · Receipt ${money(total)}${difference ? ' · Check discounts or fees' : ''}${subtotalDifference ? ` · Items are ${direction(subtotalDifference)} printed subtotal` : ''}`;
+  marker.hidden = tax === null && !difference && !subtotalDifference;
+  marker.dataset.direction = Math.sign(difference || subtotalDifference);
   const previousState = panel.dataset.state;
   panel.dataset.state = difference || subtotalDifference ? 'mismatch' : tax === null ? 'pending' : 'match';
   if (panel.dataset.state === 'mismatch') panel.open = true;
@@ -1703,46 +1850,70 @@ function ruleActions(card, identity, fields) {
   });
 }
 
+let ruleLoadVersion = 0;
 async function loadRules() {
-  const list = document.querySelector('#rule-list'); list.replaceChildren();
-  try {
-    const [rules, suggestions, learned] = await Promise.all([
-      request('/api/rules'), request('/api/rule-suggestions'), request('/api/learned-rules'),
-      loadCategories(),
+  const version = ++ruleLoadVersion;
+  const list = document.querySelector('#rule-list');
+  const remembered = ['#learned-names', '#learned-categories'].map(id => document.querySelector(id));
+  document.querySelector('#rule-count').textContent = '';
+  list.textContent = 'Loading saved rules…';
+  for (const section of remembered) section.textContent = 'Loading remembered rules…';
+  const active = () => version === ruleLoadVersion;
+  const saved = request('/api/rules').then(rules => {
+    if (active()) renderSavedRules(list, rules);
+  }).catch(error => {
+    if (active()) list.textContent = error.message;
+  });
+  const learned = request('/api/learned-rules').then(rules => {
+    if (active()) renderRememberedRules(rules);
+  }).catch(error => {
+    if (active()) for (const section of remembered) section.textContent = error.message;
+  });
+  request('/api/rule-suggestions').then(suggestions => {
+    if (active()) ruleSuggestions = suggestions;
+  }).catch(() => {});
+  loadCategories().catch(error => {
+    if (active()) document.querySelector('#rule-message').textContent = error.message;
+  });
+  await Promise.all([saved, learned]);
+}
+
+function renderRememberedRules(learned) {
+  for (const [field, id] of [['name', 'learned-names'], ['category', 'learned-categories']]) {
+    const section = document.querySelector(`#${id}`);
+    section.replaceChildren();
+    for (const rule of learned[field]) {
+      const row = document.createElement('div'); row.className = 'rule-card';
+      const [kind, ...text] = rule.item_key.split(':');
+      const details = document.createElement('div');
+      const match = document.createElement('strong');
+      match.textContent = `${text.join(':')} → ${rule.value}`;
+      const store = document.createElement('small');
+      store.textContent = `${rule.merchant || 'Any store'} · ${kind === 'code' ? 'Item code' : 'Printed name'}`;
+      details.append(match, store);
+      row.append(details);
+      ruleActions(row, {kind: field, merchant: rule.merchant, item_key: rule.item_key},
+        [['value', field === 'name' ? 'Name' : 'Category', rule.value]]);
+      section.append(row);
+    }
+    if (!learned[field].length) section.append(label('No remembered rules yet.', 'fine-print'));
+  }
+}
+
+function renderSavedRules(list, rules) {
+  list.replaceChildren();
+  document.querySelector('#rule-count').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
+  if (!rules.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Your saved rules will appear here.'; list.append(empty); return; }
+  for (const rule of rules) {
+    const card = document.createElement('div'); card.className = 'rule-card'; const content = document.createElement('div');
+    const name = document.createElement('strong'); name.textContent = `${rule.match_text} → ${rule.name}`; content.append(name);
+    const detail = document.createElement('small'); detail.textContent = `${rule.merchant || 'Any store'} · ${rule.category}`; content.append(detail); card.append(content);
+    ruleActions(card, {kind: 'explicit', id: rule.id}, [
+      ['merchant', 'Store (optional)', rule.merchant], ['match_text', 'Printed text or code', rule.match_text],
+      ['name', 'Name', rule.name], ['category', 'Category', rule.category],
     ]);
-    for (const [field, id] of [['name', 'learned-names'], ['category', 'learned-categories']]) {
-      const section = document.querySelector(`#${id}`);
-      section.replaceChildren();
-      for (const rule of learned[field]) {
-        const row = document.createElement('div'); row.className = 'rule-card';
-        const [kind, ...text] = rule.item_key.split(':');
-        const details = document.createElement('div');
-        const match = document.createElement('strong');
-        match.textContent = `${text.join(':')} → ${rule.value}`;
-        const store = document.createElement('small');
-        store.textContent = rule.merchant || 'Any store';
-        details.append(match, store);
-        row.append(details, label(kind === 'code' ? 'Item code' : 'Printed name', 'status'));
-        ruleActions(row, {kind: field, merchant: rule.merchant, item_key: rule.item_key},
-          [['value', field === 'name' ? 'Name' : 'Category', rule.value]]);
-        section.append(row);
-      }
-      if (!learned[field].length) section.append(label('No remembered rules yet.', 'fine-print'));
-    }
-    ruleSuggestions = suggestions;
-    document.querySelector('#rule-count').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
-    if (!rules.length) { const empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = 'Your saved rules will appear here.'; list.append(empty); return; }
-    for (const rule of rules) {
-      const card = document.createElement('div'); card.className = 'rule-card'; const content = document.createElement('div');
-      const name = document.createElement('strong'); name.textContent = `${rule.match_text} → ${rule.name}`; content.append(name);
-      const detail = document.createElement('small'); detail.textContent = rule.merchant || 'Any store'; content.append(detail); card.append(content); card.append(label(rule.category, 'status'));
-      ruleActions(card, {kind: 'explicit', id: rule.id}, [
-        ['merchant', 'Store (optional)', rule.merchant], ['match_text', 'Printed text or code', rule.match_text],
-        ['name', 'Name', rule.name], ['category', 'Category', rule.category],
-      ]);
-      list.append(card);
-    }
-  } catch (error) { list.textContent = error.message; }
+    list.append(card);
+  }
 }
 
 function showRuleSuggestions(input) {
@@ -1766,6 +1937,13 @@ function readFile(file) {
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 backView.addEventListener('click', () => history.back());
+const sidebar = document.querySelector('#desktop-sidebar');
+const sidebarToggle = document.querySelector('#sidebar-toggle');
+sidebarToggle.addEventListener('click', () => {
+  sidebar.hidden = !sidebar.hidden;
+  sidebarToggle.setAttribute('aria-expanded', String(!sidebar.hidden));
+  sidebarToggle.setAttribute('aria-label', sidebar.hidden ? 'Show sidebar' : 'Hide sidebar');
+});
 window.addEventListener('popstate', event => {
   if (!activeTracker || !views[event.state?.name]) return;
   currentPage = event.state;

@@ -559,3 +559,112 @@
 :root[data-theme] .receipt-check #receipt-check-detail {
   color: light-dark(#64776a, var(--dark-muted));
 }
+
+#item-list { position: relative; }
+.item-editor.item-dragging { position: fixed; z-index: 20; }
+.item-drop-placeholder {
+  border: 1px dashed light-dark(#567960, #a0c7a7);
+  border-radius: 8px;
+  background: light-dark(#e9f3e8, #2d4132);
+}
+#receipt-check-summary { display: flex; align-items: center; gap: 10px; }
+#receipt-check-marker {
+  position: relative;
+  flex: 0 0 33px;
+  height: 12px;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+}
+#receipt-check-marker::before, #receipt-check-marker::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+#receipt-check-marker::before { width: 1px; height: 10px; }
+#receipt-check-marker::after { width: 7px; height: 7px; border-radius: 50%; }
+#receipt-check-marker[data-direction="-1"]::after { left: 14%; }
+#receipt-check-marker[data-direction="1"]::after { left: 86%; }
+:root[data-theme] .item-columns,
+:root[data-theme] .location-details summary {
+  color: light-dark(#476653, #c0cdc3);
+}
+:root[data-theme] .item-main .money-prefix,
+:root[data-theme] .location-details summary span {
+  color: light-dark(#52765a, #a6b8aa);
+}
+
+#merge-items { width: min(560px, calc(100% - 24px)); }
+#merge-items form { gap: 16px; padding: clamp(16px, 5vw, 28px); }
+.merge-picker label { display: block; margin-bottom: 6px; }
+.merge-search { display: flex; align-items: stretch; }
+.merge-search input { margin: 0; min-width: 0; border-radius: 9px 0 0 9px; }
+.merge-search button {
+  flex: 0 0 44px;
+  border: 1px solid light-dark(#d4ded3, var(--dark-border));
+  border-left: 0;
+  border-radius: 0 9px 9px 0;
+  color: var(--page-text);
+  background: light-dark(#edf4ec, var(--dark-inset));
+}
+.merge-options {
+  max-height: min(190px, 28dvh);
+  overflow: auto;
+  border: 1px solid light-dark(#d4ded3, var(--dark-border));
+  border-radius: 8px;
+  margin-top: 4px;
+}
+.merge-options [role="option"] { display: grid; gap: 3px; padding: 8px 12px; cursor: pointer; }
+.merge-options [role="option"]:is(:hover, .active) { background: light-dark(#e9f2e7, #314639); }
+.merge-option-detail { display: block; font-size: 12px; color: light-dark(#4b5d4e, #b7ccba); }
+.merge-options > .merge-option-detail { padding: 8px 12px; }
+#merge-message:empty { display: none; }
+
+.topbar .header-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid light-dark(#9daf9f, var(--dark-border));
+  border-radius: 9px;
+  background: light-dark(#fff, var(--dark-inset));
+  color: var(--page-text);
+  font-size: 20px;
+}
+.topbar #back-view[hidden], #desktop-sidebar[hidden] { display: none; }
+.category-receipt-link { padding: 0; text-align: left; font-weight: 700; }
+.uncategorized-row { border-color: light-dark(#dfe8dd, var(--dark-border)); }
+
+@media (min-width: 851px) {
+  .app-shell:has(#desktop-sidebar[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  #desktop-sidebar { position: sticky; top: 0; height: 100dvh; overflow: auto; }
+  #uncategorized-purchases { width: min(920px, calc(100% - 48px)); max-width: none; }
+  #uncategorized-purchases .uncategorized-dialog-content { padding: 28px 32px; max-height: 85dvh; }
+  .uncategorized-row { gap: 18px; padding: 12px 10px; }
+}
+
+@media (max-width: 850px) {
+  .topbar #sidebar-toggle { display: none; }
+  .mobile-link { padding-block: 7px; }
+  #rules-view .rule-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    padding-block: 5px;
+  }
+  #rules-view .rule-card strong { font-size: 13px; overflow-wrap: anywhere; }
+  #rules-view .rule-card small { margin-top: 2px; line-height: 1.25; }
+  #rules-view .rule-actions { gap: 4px; }
+  #rules-view .rule-actions button { min-height: 34px; padding: 4px 6px; font-size: 12px; }
+  #rules-view .rules-layout > div > h2 { font-size: 16px; margin: 16px 0 4px; }
+}
+
+:root[data-theme] .review-form :is(input, select, .money-input) {
+  border-color: light-dark(#d4ded3, #617568);
+}
+:root[data-theme] .review-form .money-input input { border-color: transparent; }
+:root[data-theme] .review-form .secondary-button {
+  color: light-dark(#245738, #c1e5c8);
+  background-color: light-dark(#edf3e8, #31453a);
+}
