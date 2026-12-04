@@ -531,3 +531,11 @@
   #insights-view > .toolbar select { margin-top: 3px; min-height: 36px; }
   #insight-metrics .metric:first-child { grid-column: auto; }
 }
+
+.rule-create > summary { cursor: pointer; font-weight: 700; }
+.rule-create .rule-form { padding: 10px 0 0; border: 0; }
+#rules-view .rule-card { gap: 6px 10px; padding-block: 8px; }
+@media (max-width: 650px) {
+  #rules-view .rules-layout { gap: 10px; }
+  #rules-view .surface { padding: 12px; }
+}
