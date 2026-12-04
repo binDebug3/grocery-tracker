@@ -1725,6 +1725,7 @@ expandedImage.addEventListener('dblclick', () => { viewerScale = 1; viewerX = 0;
 function renderSelectedPhoto(target) {
   const preview = document.querySelector(`#${target}-preview`); preview.replaceChildren();
   const file = selectedPhotos[target];
+  if (target === 'receipt') document.querySelector('#upload-form [type=submit]').hidden = !file;
   if (selectedPhotoUrls[target]) URL.revokeObjectURL(selectedPhotoUrls[target]);
   selectedPhotoUrls[target] = file ? URL.createObjectURL(file) : null;
   if (!file) return;
