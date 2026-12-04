@@ -549,3 +549,8 @@
 
 .page-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .topbar #back-view { margin: 0; padding: 6px 0; }
+
+.home-upload { margin-bottom: 16px; }
+.home-upload form { display: grid; gap: 10px; padding: 0; }
+.home-upload .dialog-head h2 { margin: 0; }
+.home-upload .primary-button { justify-self: start; }

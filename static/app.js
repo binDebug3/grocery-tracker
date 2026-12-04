@@ -73,6 +73,10 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules', settings: 'Settings'};
   document.querySelector('#page-title').textContent = titles[name];
+  const onHome = name === 'home';
+  homeUpload.hidden = !onHome;
+  (onHome ? homeUpload : dialog).append(uploadForm);
+  closeUpload.hidden = onHome;
   const upload = document.querySelector('#open-upload');
   upload.hidden = name === 'home';
   upload.textContent = name === 'review' ? '＋ New receipt' : '＋ Add receipt';
@@ -595,7 +599,6 @@ document.querySelector('#close-merge-suggestions').addEventListener('click', () 
 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
-  const units = productGroups(purchases).map(group => group.unit);
   const mergeable = manualMergeGroups();
   document.querySelector('#open-merge').hidden =
     new Set(mergeable.map(group => group.unit)).size === mergeable.length;
@@ -1791,9 +1794,14 @@ document.querySelector('#restore-receipt').addEventListener('click', async () =>
   catch (error) { document.querySelector('#save-message').textContent = error.message; }
 });
 const dialog = document.querySelector('#upload-dialog');
+const uploadForm = document.querySelector('#upload-form');
+const homeUpload = document.querySelector('#home-upload');
+const closeUpload = document.querySelector('#close-upload');
+function resumeUpload() {
+  if (uploadForm.parentElement === dialog) dialog.showModal();
+}
 document.querySelector('#open-upload').addEventListener('click', () => dialog.showModal());
-document.querySelector('#home-add-receipt').addEventListener('click', () => dialog.showModal());
-document.querySelector('#close-upload').addEventListener('click', () => dialog.close());
+closeUpload.addEventListener('click', () => dialog.close());
 const imageDialog = document.querySelector('#image-dialog');
 const expandedImage = document.querySelector('#expanded-image');
 let viewerScale = 1; let viewerX = 0; let viewerY = 0;
@@ -1861,7 +1869,7 @@ imageDialog.addEventListener('keydown', event => {
   if (event.key === '-') scaleViewer(viewerScale / 1.25);
 });
 document.addEventListener('paste', event => {
-  if (!dialog.open || imageDialog.open) return;
+  if ((!dialog.open && homeUpload.hidden) || imageDialog.open) return;
   const image = [...event.clipboardData.files].find(file => file.type.startsWith('image/'));
   if (!image) return;
   event.preventDefault();
@@ -1918,7 +1926,7 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   button.disabled = true; message.textContent = ''; dialog.close();
   document.querySelector('#upload-progress').hidden = false;
   document.querySelector('#open-upload').disabled = true;
-  document.querySelector('#home-add-receipt').disabled = true;
+
   try {
     const payload = {receipt_image: await readFile(receipt), groceries_image: groceries ? await readFile(groceries) : null};
     let result;
@@ -1931,7 +1939,7 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
       else if (choice === 'upload') {
         result = await request('/api/receipts', {method: 'POST', body: JSON.stringify({...payload, allow_duplicate: true})});
       } else {
-        dialog.showModal();
+        resumeUpload();
         return;
       }
     }
@@ -1941,8 +1949,8 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
     if (result.warning && currentReceipt?.id === result.id && currentReceipt.status === 'uploaded') {
       document.querySelector('#processing-banner').textContent = result.warning;
     }
-  } catch (error) { message.textContent = error.message; dialog.showModal(); }
-  finally { button.disabled = false; document.querySelector('#upload-progress').hidden = true; document.querySelector('#open-upload').disabled = false; document.querySelector('#home-add-receipt').disabled = false; }
+  } catch (error) { message.textContent = error.message; resumeUpload(); }
+  finally { button.disabled = false; document.querySelector('#upload-progress').hidden = true; document.querySelector('#open-upload').disabled = false; }
 });
 document.querySelector('#review-form').addEventListener('submit', async event => {
   event.preventDefault(); if (!currentReceipt) return; const message = document.querySelector('#save-message');
@@ -2212,7 +2220,6 @@ async function startTrackers() {
     }
     return;
   }
-  document.querySelector('#home-add-receipt').disabled = false;
   trackerSelect.disabled = false;
   trackerSelect.value = activeTracker.id;
   document.querySelector('#tracker-select-label').hidden = false;
