@@ -382,6 +382,37 @@ const mergeMessage = document.querySelector('#merge-message');
 let mergeGroups = [];
 let suggestedMerge = false;
 
+function mergeNameDistance(left, right) {
+  const normalize = name => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  left = normalize(left);
+  right = normalize(right);
+  let previous = Array.from({length: right.length + 1}, (_, index) => index);
+  for (let row = 1; row <= left.length; row++) {
+    const current = [row];
+    for (let column = 1; column <= right.length; column++) {
+      current.push(Math.min(
+        previous[column] + 1, current[column - 1] + 1,
+        previous[column - 1] + Number(left[row - 1] !== right[column - 1]),
+      ));
+    }
+    previous = current;
+  }
+  return previous[right.length] / Math.max(1, left.length, right.length);
+}
+
+function alphabeticalMergeOrder(left, right) {
+  return left.name.localeCompare(right.name) || left.unit.localeCompare(right.unit);
+}
+
+function mergeDestinations(source) {
+  if (!source) return [];
+  const candidates = mergeGroups.filter(group => group.unit === source.unit && group.key !== source.key);
+  return candidates
+    .map(group => ({group, distance: mergeNameDistance(source.name, group.name)}))
+    .sort((left, right) => left.distance - right.distance || alphabeticalMergeOrder(left.group, right.group))
+    .map(({group}) => group);
+}
+
 function mergeOptions(select, groups) {
   select.replaceChildren(new Option('Choose an item', ''));
   for (const group of groups) select.add(new Option(`${group.name} · ${unitDescription(group.unit)}`, group.key));
@@ -391,7 +422,7 @@ document.querySelector('#open-merge').addEventListener('click', () => {
   suggestedMerge = false;
   mergeSource.closest('label').hidden = false;
   mergeSource.required = true;
-  mergeGroups = productGroups(purchases);
+  mergeGroups = productGroups(purchases).sort(alphabeticalMergeOrder);
   const units = mergeGroups.map(group => group.unit);
   mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)));
   mergeOptions(mergeDestination, []);
@@ -401,7 +432,7 @@ document.querySelector('#open-merge').addEventListener('click', () => {
 document.querySelector('#cancel-merge').addEventListener('click', () => mergeDialog.close());
 mergeSource.addEventListener('change', () => {
   const source = mergeGroups.find(group => group.key === mergeSource.value);
-  mergeOptions(mergeDestination, mergeGroups.filter(group => group.unit === source?.unit && group.key !== source.key));
+  mergeOptions(mergeDestination, mergeDestinations(source));
 });
 mergeForm.addEventListener('submit', async event => {
   event.preventDefault();
