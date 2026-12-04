@@ -41,9 +41,8 @@
         <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2>Categories this month</h2></div></div><div id="home-categories"></div></section></div>
       </section>
       <section id="receipts-view" class="view" hidden>
-        <div class="intro"><p>Every trip, in one place.</p><span>Upload a receipt now. Review the details when processing finishes.</span></div>
         <div class="toolbar"><label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label><label>Status<select id="receipt-status-filter"><option value="all">All receipts</option><option value="needs-review">Needs review</option><option value="confirmed">Confirmed</option><option value="trash">Trash</option></select></label></div>
-        <div class="section-head"><h2>Receipt history</h2><span id="receipt-count">0 receipts</span></div>
+        <p class="fine-print" id="receipt-count">0 receipts</p>
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
