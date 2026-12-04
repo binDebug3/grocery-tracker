@@ -83,12 +83,12 @@
         <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
         <section class="surface coming-up" aria-labelledby="coming-up-title">
-          <div class="section-head"><h2 id="coming-up-title">Coming Up</h2><span>Next 7 days</span></div>
+          <div class="section-head"><h2 id="coming-up-title">Coming Up</h2><span>Next 7 days</span><button type="button" id="coming-up-close" class="close-button" aria-label="Collapse Coming Up" hidden>×</button></div>
           <div class="coming-up-heading" aria-hidden="true" hidden>
             <span>Item</span><span>Likely within</span><span>Last bought</span><span>Usually every</span>
           </div>
           <ul id="coming-up-items" class="coming-up-items"></ul>
-          <p id="coming-up-empty" class="fine-print">Loading purchase history…</p>
+          <button type="button" class="plain-link" id="coming-up-toggle" hidden></button><p id="coming-up-empty" class="fine-print">Loading purchase history…</p>
         </section>
         <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
         <section class="surface spending-section" aria-labelledby="spending-title">

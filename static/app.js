@@ -789,6 +789,19 @@ function forecastDayRange(start, end) {
   return `${start}–${end} days`;
 }
 
+const comingUpToggle = document.querySelector('#coming-up-toggle');
+const comingUpClose = document.querySelector('#coming-up-close');
+let comingUpExpanded = false;
+comingUpToggle.addEventListener('click', () => {
+  comingUpExpanded = !comingUpExpanded;
+  renderComingUp();
+});
+comingUpClose.addEventListener('click', () => {
+  comingUpExpanded = false;
+  renderComingUp();
+  comingUpToggle.focus();
+});
+
 function renderComingUp() {
   const now = new Date();
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / millisecondsPerDay;
@@ -801,7 +814,14 @@ function renderComingUp() {
   empty.textContent = 'No regular purchases expected in the next 7 days. Estimates need at least four purchase dates per item.';
   const names = new Map();
   for (const {name} of forecasts) names.set(name, (names.get(name) || 0) + 1);
-  for (const forecast of forecasts) {
+  const previewCount = 4;
+  comingUpToggle.hidden = forecasts.length <= previewCount;
+  if (comingUpToggle.hidden) comingUpExpanded = false;
+  comingUpToggle.textContent = comingUpExpanded ? 'See less' : `See all (${forecasts.length})`;
+  comingUpToggle.setAttribute('aria-expanded', String(comingUpExpanded));
+  comingUpToggle.setAttribute('aria-controls', list.id);
+  comingUpClose.hidden = !comingUpExpanded;
+  for (const forecast of comingUpExpanded ? forecasts : forecasts.slice(0, previewCount)) {
     const row = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
