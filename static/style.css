@@ -484,3 +484,9 @@
 .duplicate-sides figcaption span { display: block; margin-bottom: 5px; }
 .duplicate-sides img { display: block; width: 100%; max-height: 52vh; object-fit: contain; object-position: top; }
 #duplicate-comparison-status:empty { display: none; }
+
+:root[data-theme] .item-category select:has(option[value="Uncategorized"]:checked) {
+  background-color: light-dark(#fff0d0, #443321);
+  color: light-dark(#704508, #ffda92);
+  border-color: light-dark(#d9ad61, #8a6636);
+}
