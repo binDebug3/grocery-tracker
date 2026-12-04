@@ -700,7 +700,7 @@ function purchaseForecasts(groups, today) {
     const upper = Math.ceil(cadence + variation);
     const elapsed = today - recent.at(-1);
     // Allow a short overdue window before dropping a stale recommendation.
-    if (lower - elapsed > horizon || elapsed > upper + Math.min(horizon, cadence)) continue;
+    if (upper - elapsed > 14 || lower - elapsed > horizon || elapsed > upper + Math.min(horizon, cadence)) continue;
     forecasts.push({
       key: group.key, name: group.name, unit: group.unit, elapsed, lower, upper,
       earliest: Math.max(0, lower - elapsed), latest: Math.max(0, upper - elapsed),
