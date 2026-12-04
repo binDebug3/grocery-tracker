@@ -539,3 +539,10 @@
   #rules-view .rules-layout { gap: 10px; }
   #rules-view .surface { padding: 12px; }
 }
+
+.nav-link.active { background: #34674a; box-shadow: inset 0 0 0 1px #7baa89; }
+:root[data-theme] .mobile-link.active {
+  border-radius: 10px;
+  background-color: light-dark(#daecd9, #2c4735);
+  box-shadow: inset 0 0 0 1px light-dark(#a1c49e, #638d70);
+}

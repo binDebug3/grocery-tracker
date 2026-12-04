@@ -77,7 +77,12 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   upload.hidden = name === 'home';
   upload.textContent = name === 'review' ? '＋ New receipt' : '＋ Add receipt';
   const selected = name === 'review' ? 'receipts' : name === 'product' ? 'insights' : name;
-  document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === selected));
+  document.querySelectorAll('nav [data-view]').forEach(button => {
+    const active = button.dataset.view === selected;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   if (name === 'home') loadHome();
   if (name === 'receipts') loadReceipts();
   if (name === 'insights') loadInsights();
