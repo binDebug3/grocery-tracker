@@ -20,6 +20,7 @@ class Account:
     user_id: str
     email: str
     admin: bool
+    display_name: str = ""
 
 
 def membership(

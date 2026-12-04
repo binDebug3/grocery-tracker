@@ -138,10 +138,12 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return None
         if not isinstance(email, str) or not email.strip():
             return None
+        name = claims.get("name")
         return accounts.Account(
             subject,
             email.strip().casefold(),
             subject == os.environ.get("GROCERY_ADMIN_SUBJECT"),
+            name.strip() if isinstance(name, str) else "",
         )
 
     def tracker_access(self, connection: sqlite3.Connection, path: str) -> str | None:
@@ -383,9 +385,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return
         if action == "access" and self.command == "GET":
             members = connection.execute(
-                "SELECT user_id, COALESCE(email, user_id) AS label, role "
+                "SELECT user_id, CASE WHEN user_id = ? THEN ? "
+                "ELSE COALESCE(NULLIF(email, ''), 'Tracker member') END "
+                "AS label, role "
                 "FROM tracker_members WHERE tracker_id = ? ORDER BY role DESC, label",
-                (tracker_id,),
+                (account.user_id, account.display_name or account.email, tracker_id),
             )
             invites = connection.execute(
                 "SELECT token_hash AS id, email FROM tracker_invites "
