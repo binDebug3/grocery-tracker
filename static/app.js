@@ -429,6 +429,18 @@ function mergeOptions(select, groups, query = '') {
   if ([...select.options].some(option => option.value === selected)) select.value = selected;
 }
 
+function manualMergeGroups() {
+  const groups = new Map();
+  for (const item of itemRows(purchases)) {
+    const name = item.name.trim();
+    const unit = item.comparison_unit;
+    if (!name || !unit) continue;
+    const key = `${name.toLowerCase()}|${unit}`;
+    if (!groups.has(key)) groups.set(key, {key, name, unit});
+  }
+  return [...groups.values()].sort(alphabeticalMergeOrder);
+}
+
 function renderMergeSources() {
   const units = mergeGroups.map(group => group.unit);
   mergeOptions(mergeSource, mergeGroups.filter(group => units.indexOf(group.unit) !== units.lastIndexOf(group.unit)), mergeSourceSearch.value);
@@ -446,7 +458,7 @@ document.querySelector('#open-merge').addEventListener('click', () => {
   mergeDestination.value = '';
   document.querySelector('#merge-source-fields').hidden = false;
   mergeSource.required = true;
-  mergeGroups = productGroups(purchases).sort(alphabeticalMergeOrder);
+  mergeGroups = manualMergeGroups();
   renderMergeSources();
   renderMergeDestinations();
   mergeMessage.textContent = '';
@@ -580,7 +592,9 @@ document.querySelector('#close-merge-suggestions').addEventListener('click', () 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
   const units = productGroups(purchases).map(group => group.unit);
-  document.querySelector('#open-merge').hidden = new Set(units).size === units.length;
+  const mergeable = manualMergeGroups();
+  document.querySelector('#open-merge').hidden =
+    new Set(mergeable.map(group => group.unit)).size === mergeable.length;
   const filtered = productGroups(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
     .filter(group => group.observations.length >= 2 && group.name.toLowerCase().includes(document.querySelector('#product-search').value.trim().toLowerCase()));
   document.querySelector('#product-count').textContent = `${filtered.length} items`;
