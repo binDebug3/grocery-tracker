@@ -554,3 +554,8 @@
 .home-upload form { display: grid; gap: 10px; padding: 0; }
 .home-upload .dialog-head h2 { margin: 0; }
 .home-upload .primary-button { justify-self: start; }
+
+#image-viewer { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+:root[data-theme] .receipt-check #receipt-check-detail {
+  color: light-dark(#64776a, var(--dark-muted));
+}
