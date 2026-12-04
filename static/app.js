@@ -1205,6 +1205,48 @@ function itemDragHandle(editor) {
   return handle;
 }
 
+let removedReviewItem = null;
+let reviewItemSequence = 0;
+
+function updateItemNamePreview(editor) {
+  const name = editor.querySelector('.item-name input').value;
+  const preview = editor.querySelector('.item-name-preview');
+  preview.textContent = name || 'Item name';
+  preview.setAttribute('aria-label', name ? `Edit ${name}` : 'Enter item name');
+}
+
+function setItemExpanded(editor, expanded) {
+  editor.classList.toggle('item-expanded', expanded);
+  const toggle = editor.querySelector('.item-disclosure');
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.setAttribute('aria-label', expanded ? 'Collapse item details' : 'Expand item details');
+}
+
+function updateItemDisclosureControls(editors = [...document.querySelectorAll('.item-editor')]) {
+  const hasCollapsed = editors.some(editor => !editor.classList.contains('item-expanded'));
+  const hasExpanded = editors.some(editor => editor.classList.contains('item-expanded'));
+  for (const button of document.querySelectorAll('[data-expand-items]')) button.disabled = !hasCollapsed;
+  for (const button of document.querySelectorAll('[data-collapse-items]')) button.disabled = !hasExpanded;
+}
+
+function clearReviewItems() {
+  document.querySelector('#item-list').replaceChildren();
+  document.querySelector('#item-removal').hidden = true;
+  removedReviewItem = null;
+}
+
+function removeReviewItem(editor) {
+  const next = editor.nextElementSibling;
+  const previous = editor.previousElementSibling;
+  removedReviewItem = {editor, next, previous};
+  editor.remove();
+  document.querySelector('#item-removal').hidden = false;
+  reviewFormDirty = true;
+  updateItems();
+  queueDraftSave();
+  document.querySelector('#undo-item-removal').focus({preventScroll: true});
+}
+
 function addItem(item = {}, placement = 'bottom') {
   const editor = document.createElement('div'); editor.className = 'item-editor';
   if (item.name && item.price_cents == null) editor.classList.add('needs-price');
@@ -1217,19 +1259,71 @@ function addItem(item = {}, placement = 'bottom') {
     const cue = label('●', 'confidence-cue'); cue.dataset.level = level; cue.title = `OCR text score ${Math.round(item.ocr_confidence * 100)}%`; cue.setAttribute('aria-label', cue.title); main.append(cue);
     editor.dataset.confidence = level;
   }
-  main.append(itemField('Item', item.name || '', 'item-name'));
-  const price = itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price'); price.insertBefore(label('$', 'money-prefix'), price.querySelector('input')); main.append(price);
-  price.querySelector('input').addEventListener('input', () => editor.classList.toggle('needs-price', !!editor.querySelector('.item-name input').value.trim() && !price.querySelector('input').value));
-  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-item'; remove.setAttribute('aria-label', 'Remove item'); remove.textContent = '×'; remove.addEventListener('click', () => { editor.remove(); updateItems(); }); editor.append(main);
+  const nameField = document.createElement('div');
+  nameField.className = 'item-name';
+  const nameLabel = itemField('Item', item.name || '', 'item-name-label');
+  const nameInput = nameLabel.querySelector('input');
+  const namePreview = document.createElement('button');
+  namePreview.type = 'button'; namePreview.className = 'item-name-preview';
+  namePreview.addEventListener('click', () => {
+    nameField.classList.add('item-name-editing');
+    nameInput.focus({preventScroll: true});
+  });
+  nameInput.addEventListener('blur', () => {
+    nameField.classList.remove('item-name-editing');
+    updateItemNamePreview(editor);
+  });
+  nameField.append(nameLabel, namePreview);
+  main.append(nameField);
+  editor.append(main);
+  updateItemNamePreview(editor);
+  const price = itemField('Price', item.price_cents == null ? '' : (item.price_cents / 100).toFixed(2), 'item-price');
+  const priceInput = price.querySelector('input');
+  for (const input of [nameInput, priceInput]) {
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && matchMedia('(max-width: 650px)').matches) {
+        event.preventDefault();
+        input.blur();
+        if (input === nameInput) namePreview.focus({preventScroll: true});
+      }
+    });
+  }
+  priceInput.placeholder = '—';
+  price.insertBefore(label('$', 'money-prefix'), priceInput);
+  main.append(price);
+  priceInput.addEventListener('input', () => editor.classList.toggle('needs-price', !!nameInput.value.trim() && !priceInput.value));
+  const toggle = document.createElement('button');
+  toggle.type = 'button'; toggle.className = 'item-disclosure';
+  toggle.append(label('', 'item-chevron'));
+  toggle.setAttribute('aria-controls', `review-item-fields-${++reviewItemSequence}`);
+  toggle.addEventListener('click', () => {
+    setItemExpanded(editor, !editor.classList.contains('item-expanded'));
+    updateItemDisclosureControls();
+  });
+  main.append(toggle);
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'remove-item';
+  remove.setAttribute('aria-label', 'Remove item');
+  remove.append(label('×', 'item-remove-icon'), label('Remove item', 'item-remove-text'));
+  remove.addEventListener('click', () => removeReviewItem(editor));
+  setItemExpanded(editor, false);
   const meta = document.createElement('div'); meta.className = 'item-meta';
+  const fields = document.createElement('div'); fields.className = 'item-quantity-fields';
+  fields.id = toggle.getAttribute('aria-controls');
   const quantityField = itemField('Qty', item.quantity ?? '1', 'item-qty');
   if (item.quantity === '') {
     const input = quantityField.querySelector('input');
     input.placeholder = 'Check';
     input.title = 'Check the printed weight. Blank weights are excluded from price comparisons.';
   }
-  meta.append(quantityField);
-  meta.append(itemField('Unit', item.unit || 'each', 'item-unit'));
+  const unitField = itemField('Unit', item.unit || 'each', 'item-unit');
+  const receipt = document.createElement('button');
+  receipt.type = 'button'; receipt.className = 'secondary-button item-receipt';
+  receipt.textContent = 'Receipt';
+  receipt.setAttribute('aria-label', 'Open original receipt');
+  receipt.addEventListener('click', () => openReceiptImage(receipt));
+  fields.append(quantityField, unitField, receipt);
+  meta.append(fields);
   const category = document.createElement('div'); category.className = 'item-category';
   const select = document.createElement('select');
   select.setAttribute('aria-label', 'Category');
@@ -1251,7 +1345,16 @@ function addItem(item = {}, placement = 'bottom') {
   }
   newCategory.addEventListener('blur', finishCategory);
   newCategory.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishCategory(); } });
-  meta.append(category); editor.append(meta, remove);
+  const measured = label('', 'item-measured');
+  function updateMeasured() {
+    const quantity = quantityField.querySelector('input').value;
+    const unit = unitField.querySelector('input').value.trim();
+    measured.textContent = quantity === '1' && unit.toLowerCase() === 'each'
+      ? '' : [quantity, unit].filter(Boolean).join(' ');
+  }
+  fields.addEventListener('input', updateMeasured);
+  updateMeasured();
+  meta.append(category, measured); editor.append(meta, remove);
   const priceHint = label('Price needed—check the receipt', 'price-hint'); editor.append(priceHint);
   const remember = document.createElement('label'); remember.className = 'item-remember'; remember.hidden = true;
   const rememberBox = document.createElement('input'); rememberBox.type = 'checkbox'; remember.append(rememberBox, label('Remember this name for next time'));
@@ -1259,11 +1362,11 @@ function addItem(item = {}, placement = 'bottom') {
   editor.dataset.rawName = item.raw_name || item.name || '';
   editor.dataset.itemCode = item.item_code || '';
   editor.dataset.initialName = item.name || '';
-  const nameInput = editor.querySelector('.item-name input');
   const candidateButton = document.createElement('button'); candidateButton.type = 'button'; candidateButton.className = 'catalog-candidate';
   candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
   editor.append(candidateButton); setCatalogCandidate(editor, item);
   nameInput.addEventListener('input', () => {
+    updateItemNamePreview(editor);
     editor.classList.toggle('needs-price', !!nameInput.value.trim() && !price.querySelector('input').value);
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
     if (remember.hidden) { rememberBox.checked = false; delete remember.dataset.choice; }
@@ -1283,11 +1386,15 @@ function updateItems() {
   const editors = [...document.querySelectorAll('.item-editor')];
   document.querySelector('#item-count').textContent = `(${editors.length})`;
   editors.forEach((editor, index) => {
-    editor.querySelector('.item-number').textContent = `${index + 1}/${editors.length}`;
+    editor.querySelector('.item-number').textContent = String(index + 1);
     const handle = editor.querySelector('.item-grip');
     handle.disabled = editors.length < 2;
     handle.setAttribute('aria-label', `Reorder item ${index + 1}`);
   });
+  for (const count of document.querySelectorAll('[data-item-total]')) {
+    count.textContent = `${editors.length} ${editors.length === 1 ? 'item' : 'items'}`;
+  }
+  updateItemDisclosureControls(editors);
   updateConfidenceSummary();
   updateReceiptCheck();
   updateConfirmButton();
@@ -1356,7 +1463,7 @@ function restoreDraft(receipt) {
   if (!selected?.payload?.fields || !Array.isArray(selected.payload.items)) return false;
   const form = document.querySelector('#review-form');
   for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code', 'total', 'tax']) form.elements[name].value = selected.payload.fields[name] || '';
-  document.querySelector('#item-list').replaceChildren();
+  clearReviewItems();
   const draftItems = selected.payload.items.length ? selected.payload.items : (receipt.suggestions?.items || []);
   draftItems.forEach(item => {
     const editor = addItem({...item, price_cents: null});
@@ -1487,6 +1594,7 @@ function applySuggestions(receipt) {
   else if (editors.length === suggestions.items.length) editors.forEach((editor, index) => {
     const name = suggestions.items[index].name;
     editor.querySelector('.item-name input').value = name;
+    updateItemNamePreview(editor);
     editor.dataset.initialName = name;
     setCatalogCandidate(editor, suggestions.items[index]);
   });
@@ -1778,7 +1886,7 @@ async function openReceipt(id, fromHistory = false) {
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}?tracker=${encodeURIComponent(activeTracker.id)}`;
     renderOcr(receipt);
-    document.querySelector('#item-list').replaceChildren(); receipt.items.forEach(addItem); updateItems();
+    clearReviewItems(); receipt.items.forEach(addItem); updateItems();
     reviewFormDirty = false;
     applySuggestions(receipt);
     const restored = restoreDraft(receipt);
@@ -1970,8 +2078,32 @@ function addReviewItem(placement) {
   const editor = addItem({}, placement);
   queueDraftSave();
   editor.scrollIntoView({block: 'center', behavior: 'smooth'});
+  editor.querySelector('.item-name').classList.add('item-name-editing');
   editor.querySelector('.item-name input').focus({preventScroll: true});
 }
+for (const button of document.querySelectorAll('[data-expand-items], [data-collapse-items]')) {
+  button.addEventListener('click', () => {
+    const expand = button.hasAttribute('data-expand-items');
+    for (const editor of document.querySelectorAll('.item-editor')) setItemExpanded(editor, expand);
+    updateItemDisclosureControls();
+    button.parentElement.querySelector(expand ? '[data-collapse-items]' : '[data-expand-items]').focus({preventScroll: true});
+  });
+}
+document.querySelector('#undo-item-removal').addEventListener('click', () => {
+  if (!removedReviewItem) return;
+  const {editor, next, previous} = removedReviewItem;
+  const list = document.querySelector('#item-list');
+  if (next?.parentElement === list) next.before(editor);
+  else if (previous?.parentElement === list) previous.after(editor);
+  else list.append(editor);
+  removedReviewItem = null;
+  document.querySelector('#item-removal').hidden = true;
+  reviewFormDirty = true;
+  updateItems();
+  queueDraftSave();
+  const toggle = editor.querySelector('.item-disclosure');
+  (toggle.offsetWidth ? toggle : editor.querySelector('.item-name input')).focus({preventScroll: true});
+});
 document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
 document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
 document.querySelector('#manual-review').addEventListener('click', () => {
@@ -1982,7 +2114,6 @@ document.querySelector('#manual-review').addEventListener('click', () => {
 document.querySelector('#save-draft').addEventListener('click', () => { reviewFormDirty = true; queueDraftSave(); saveDraft(); });
 document.querySelector('#review-form').addEventListener('input', () => { reviewFormDirty = true; updateReceiptCheck(); updateLocationSummary(); updateFieldAttention(); updateConfirmButton(); queueDraftSave(); });
 document.querySelector('#review-form').addEventListener('change', () => { reviewFormDirty = true; updateReceiptCheck(); updateConfirmButton(); queueDraftSave(); });
-document.querySelector('#item-list').addEventListener('click', event => { if (event.target.closest('.remove-item')) { reviewFormDirty = true; queueDraftSave(); } });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(true); });
 window.addEventListener('pagehide', () => saveDraft(true));
 document.querySelector('#trash-receipt').addEventListener('click', async () => {
@@ -2018,12 +2149,34 @@ function updateViewer() {
   viewerY = Math.max(-maxY, Math.min(maxY, viewerY));
   viewer.dataset.zoomed = String(viewerScale > 1);
   expandedImage.style.transform = `translate(${viewerX}px, ${viewerY}px) scale(${viewerScale})`; }
-function openImage(source, description) {
+let lastReceiptView = null;
+let imageReceiptSource = null;
+let imageTrigger = null;
+function openImage(source, description, receiptTrigger = null) {
+  imageTrigger = receiptTrigger;
+  imageReceiptSource = receiptTrigger ? source : null;
+  const previous = receiptTrigger && lastReceiptView?.source === source ? lastReceiptView : null;
   expandedImage.src = source; expandedImage.alt = description;
-  viewerScale = 1; viewerX = 0; viewerY = 0; swipeDistance = 0; updateViewer(); imageDialog.showModal();
+  viewerScale = previous?.scale ?? 1;
+  viewerX = previous?.x ?? 0;
+  viewerY = previous?.y ?? 0;
+  swipeDistance = 0;
+  touchStart = null;
+  pinchDistance = 0;
+  imageDialog.showModal();
+  if (expandedImage.complete) updateViewer();
+}
+expandedImage.addEventListener('load', updateViewer);
+imageDialog.addEventListener('close', () => {
+  if (imageReceiptSource) lastReceiptView = {source: imageReceiptSource, scale: viewerScale, x: viewerX, y: viewerY};
+  imageTrigger?.focus({preventScroll: true});
+  imageTrigger = null;
+});
+function openReceiptImage(trigger) {
+  openImage(document.querySelector('#receipt-image').src, 'Enlarged receipt', trigger);
 }
 function touchDistance(touches) { return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY); }
-document.querySelector('#receipt-image-button').addEventListener('click', () => openImage(document.querySelector('#receipt-image').src, 'Enlarged receipt'));
+document.querySelector('#receipt-image-button').addEventListener('click', event => openReceiptImage(event.currentTarget));
 document.querySelector('#groceries-image-button').addEventListener('click', () => openImage(document.querySelector('#groceries-image').src, 'Enlarged groceries'));
 document.querySelector('#close-image').addEventListener('click', () => imageDialog.close());
 imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });

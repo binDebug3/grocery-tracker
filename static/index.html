@@ -74,7 +74,25 @@
             <div class="item-columns" aria-hidden="true">
               <span>#</span><span>Item</span><span>Price</span><span>Qty</span><span>Unit</span><span>Category</span><span></span>
             </div>
+            <div class="item-list-tools">
+              <span data-item-total></span>
+              <div class="item-list-actions">
+                <button type="button" class="plain-link" data-expand-items>Expand all</button>
+                <button type="button" class="plain-link" data-collapse-items>Collapse all</button>
+              </div>
+            </div>
             <div id="item-list"></div>
+            <div class="item-list-tools">
+              <span data-item-total></span>
+              <div class="item-list-actions">
+                <button type="button" class="plain-link" data-expand-items>Expand all</button>
+                <button type="button" class="plain-link" data-collapse-items>Collapse all</button>
+              </div>
+            </div>
+            <div id="item-removal" class="item-removal" hidden>
+              <span role="status">Item removed</span>
+              <button type="button" class="plain-link" id="undo-item-removal">Undo</button>
+            </div>
             <button type="button" class="secondary-button add-item-bottom" id="add-item-bottom">＋ Add item at bottom</button>
             <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>
               <h3 id="receipt-ai-title">AI receipt check</h3>
