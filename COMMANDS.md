@@ -121,8 +121,10 @@ OpenAI-compatible chat-completions URL, set `GROCERY_AI_MODEL`, and add
 `GROCERY_AI_API_KEY` if required in the protected service `.env`. Use HTTPS
 for hosted providers. For a local provider use an address reachable from the
 app container. Tracker owners choose whether receipt checks and merge suggestions run and whether
-each request needs preview approval. They can test with a synthetic message
-from Settings.
+each request needs preview approval. Test with a synthetic message from
+Settings. The app uses a 125-second provider timeout to allow for cold model
+loads. For a local provider that has moved, check both its listener address
+and reachability from inside the Grocery container before testing inference.
 
 The main Compose file uses an internal app network. If this instance is
 approved to reach a provider outside that network, add `compose.ai.yml` as

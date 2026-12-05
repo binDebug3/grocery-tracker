@@ -38,6 +38,7 @@ PAYMENT_LINE = re.compile(
     re.IGNORECASE,
 )
 PRIVATE_TOKEN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\d(?:[ -]?\d){11,}")
+PROVIDER_TIMEOUT_SECONDS = 125
 
 
 def provider() -> tuple[str, str] | None:
@@ -210,7 +211,9 @@ def chat(url: str, body: dict[str, Any]) -> str:
     if key:
         headers["Authorization"] = f"Bearer {key}"
     request = Request(url, data=json.dumps(body).encode(), headers=headers)
-    with build_opener(NoRedirect()).open(request, timeout=8) as response:
+    with build_opener(NoRedirect()).open(
+        request, timeout=PROVIDER_TIMEOUT_SECONDS
+    ) as response:
         raw = response.read(65_537)
     if len(raw) > 65_536:
         raise ValueError("Provider response is too large")
