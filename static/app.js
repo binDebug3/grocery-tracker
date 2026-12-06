@@ -1624,6 +1624,7 @@ const aiFields = {
   total_cents: ['Receipt total', 'total'], tax_cents: ['Tax', 'tax'],
   name: ['Item name', '.item-name input'], quantity: ['Quantity', '.item-qty input'],
   unit: ['Unit', '.item-unit input'], price_cents: ['Line price', '.item-price input'],
+  category: ['Category', '.item-category select'],
 };
 
 function activeReceiptCheck(check) {
@@ -1660,6 +1661,7 @@ function renderReceiptAI(check) {
   aiReviewStatus.textContent = messages[check.status];
   if (check.status !== 'checked') return;
 
+  const prefill = [];
   for (const proposal of check.suggestions) {
     const {row, field, value, original, item_name: itemName, evidence} = proposal;
     const [caption, selector] = aiFields[field];
@@ -1674,6 +1676,11 @@ function renderReceiptAI(check) {
       ? (input.value === '' ? null : cents(input.value)) === original
       : input.value === String(originalValue));
     if (!matches() || (item && field !== 'name' && item.querySelector('.item-name input').value !== itemName)) continue;
+    if (field === 'category' && ![...input.options].some(option => option.value === value)) continue;
+    if (!reviewFormDirty && (field === 'name' || field === 'category')) {
+      prefill.push({input, value, proposal});
+      continue;
+    }
     const rowElement = document.createElement('li');
     const title = document.createElement('strong');
     const shown = moneyField ? money(value) : value;
@@ -1703,20 +1710,32 @@ function renderReceiptAI(check) {
     rowElement.append(title, source, apply, dismiss);
     aiReviewProposals.append(rowElement);
   }
-  if (!aiReviewProposals.childElementCount) aiReviewStatus.textContent = 'No applicable AI suggestions.';
+  for (const {input, value, proposal} of prefill) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    check.suggestions = check.suggestions.filter(candidate => candidate !== proposal);
+  }
+  if (prefill.length) {
+    aiReviewStatus.textContent = 'AI filled item names or categories. Review the fields before confirming.';
+  } else if (!aiReviewProposals.childElementCount) {
+    aiReviewStatus.textContent = 'No applicable AI suggestions.';
+  }
+}
+
+function receiptAIEditors(items) {
+  const editors = [...document.querySelectorAll('.item-editor')];
+  return editors.length === items.length && editors.every(
+    (editor, index) => editor.dataset.rawName === (items[index].raw_name || items[index].name || '') &&
+      (editor.dataset.itemCode || '') === (items[index].item_code || ''),
+  ) ? editors : [];
 }
 
 async function checkReceiptWithAI(receipt) {
   if (receipt.status !== 'needs_review' || receipt.deleted_at || !receipt.suggestions) return;
   if (receiptAICheck?.id === receipt.id) return;
   const parsedItems = receipt.suggestions.items;
-  const editors = [...document.querySelectorAll('.item-editor')];
   const rawNames = parsedItems.map(item => item.raw_name || item.name || '');
-  const sameRows = editors.length === rawNames.length && editors.every(
-    (editor, index) => editor.dataset.rawName === rawNames[index] &&
-      (editor.dataset.itemCode || '') === (parsedItems[index].item_code || ''),
-  );
-  const check = {id: receipt.id, status: 'skipped', editors: sameRows ? editors : [], rawNames};
+  const check = {id: receipt.id, status: 'skipped', editors: receiptAIEditors(parsedItems), rawNames};
   receiptAICheck = check;
   const path = `/api/receipts/${receipt.id}/ai-review`;
   try {
@@ -1738,7 +1757,10 @@ async function checkReceiptWithAI(receipt) {
   } catch (_) {
     check.status = 'unavailable';
   }
-  if (activeReceiptCheck(check)) renderReceiptAI(check);
+  if (activeReceiptCheck(check)) {
+    if (!reviewFormDirty) check.editors = receiptAIEditors(parsedItems);
+    renderReceiptAI(check);
+  }
 }
 
 const duplicateReview = document.querySelector('#duplicate-review');

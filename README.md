@@ -37,11 +37,14 @@ for that pair in the tracker.
 ## Optional AI assistance
 
 An instance operator can configure a chat-completions provider. A tracker
-owner can enable checks in Settings. When an incomplete or mismatched OCR
-result opens for review, the app can send relevant text and parsed values
-and offer corrections with cited receipt lines. Preview is enabled by default.
-Reviewers apply corrections individually. The normal review remains available
-when the provider is unavailable.
+owner can enable checks in Settings. The receipt parser provides the first
+draft. When a receipt opens for review, AI can expand clear printed item
+abbreviations and fill missing categories from the tracker’s active list.
+These suggestions fill untouched review fields and can be edited before
+confirmation. Existing drafts retain their values and show applicable changes
+as suggestions. Reviewers apply factual corrections individually against
+cited OCR lines. Preview is enabled by default. The parsed draft remains
+available if the provider is unavailable.
 
 With AI enabled, Insights checks same-unit item pairs after relevant edits
 and when the view opens. The provider sees shortlisted names, units, and

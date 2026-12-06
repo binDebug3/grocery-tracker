@@ -225,6 +225,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.OK, {"status": "skipped"})
                 return
             receipt = store.get_receipt(connection, path.split("/")[3])
+            categories = store.list_categories(connection, tracker_id)
         if receipt is None:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
             return
@@ -232,7 +233,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
             configured[0],
             payload,
             preview,
-            receipt_ai.prepare_check(receipt, configured[1]),
+            receipt_ai.prepare_check(receipt, configured[1], categories),
             receipt_ai.read_suggestions,
         )
 

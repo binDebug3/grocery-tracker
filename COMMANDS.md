@@ -125,6 +125,9 @@ each request needs preview approval. Test with a synthetic message from
 Settings. The app uses a 125-second provider timeout to allow for cold model
 loads. For a local provider that has moved, check both its listener address
 and reachability from inside the Grocery container before testing inference.
+For Gemma on Ollama, set `GROCERY_AI_RECEIPT_REASONING_EFFORT=none` to
+reserve the receipt response budget for the requested JSON. Leave the setting
+blank for providers without compatible reasoning controls.
 
 The main Compose file uses an internal app network. If this instance is
 approved to reach a provider outside that network, add `compose.ai.yml` as
@@ -139,7 +142,10 @@ sudo docker compose -f compose.yml -f compose.ai.yml config -q
 After deploying the approved Git revision, test with a receipt fixture that
 has a missing purchase date or a totals mismatch. Cancel the preview once
 and verify review remains available. Then send one request and compare the
-correction with its cited OCR text before applying it. In Insights, use two
+correction with its cited OCR text before applying it. Also test a balanced
+receipt with abbreviated produce and an empty category. Check that the
+untouched review gets a readable name and an active category, and that a
+saved draft keeps manual edits. In Insights, use two
 same-unit fixture items with similar names. Verify the suggestion count
 updates and the merge saves only after you choose which name to keep. Disable AI in Settings
 to stop receipt checks. To remove the outbound network, recreate the app

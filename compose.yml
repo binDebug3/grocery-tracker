@@ -20,6 +20,7 @@ services:
       GROCERY_AI_API_URL: ${GROCERY_AI_API_URL:-}
       GROCERY_AI_MODEL: ${GROCERY_AI_MODEL:-}
       GROCERY_AI_API_KEY: ${GROCERY_AI_API_KEY:-}
+      GROCERY_AI_RECEIPT_REASONING_EFFORT: ${GROCERY_AI_RECEIPT_REASONING_EFFORT:-}
     networks: [backend]
     volumes:
       - grocery_data:/data
