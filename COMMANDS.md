@@ -126,9 +126,11 @@ Settings. The app allows 125 seconds for a provider response. OAuth2 Proxy
 allows 150 seconds so it can return the app's result after a cold model load.
 For a local provider that has moved, check both its listener address
 and reachability from inside the Grocery container before testing inference.
-For Gemma on Ollama, set `GROCERY_AI_RECEIPT_REASONING_EFFORT=none` to
-reserve the receipt response budget for the requested JSON. Leave the setting
-blank for providers without compatible reasoning controls.
+Receipt checks and the connection test use `reasoning_effort=none` by default
+for Ollama-style `gemma4:` tags. This leaves the token budget for the answer.
+Set `GROCERY_AI_RECEIPT_REASONING_EFFORT=default` to omit the reasoning field,
+or set a value supported by the configured provider. Other models use their
+provider default when the setting is blank.
 
 The main Compose file uses an internal app network. For an approved
 deployment that needs to reach a provider outside that network, opt in once

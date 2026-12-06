@@ -62,6 +62,25 @@ def provider() -> tuple[str, str] | None:
     return url, model
 
 
+def reasoning_options(model: str) -> dict[str, str]:
+    """Choose how much of the response budget to spend on model reasoning.
+
+    Parameters
+    ----------
+    model : str
+        Configured chat model identifier.
+
+    Returns
+    -------
+    dict[str, str]
+        Optional provider reasoning control for receipt checks and their probe.
+    """
+    effort = os.environ.get("GROCERY_AI_RECEIPT_REASONING_EFFORT", "").strip()
+    if not effort and model.startswith("gemma4:"):
+        effort = "none"
+    return {"reasoning_effort": effort} if effort and effort != "default" else {}
+
+
 def prepare_check(
     receipt: dict[str, Any], model: str, categories: list[str]
 ) -> dict[str, Any] | None:
@@ -152,10 +171,8 @@ def prepare_check(
             {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)},
         ],
         "max_tokens": 2400,
+        **reasoning_options(model),
     }
-    reasoning_effort = os.environ.get("GROCERY_AI_RECEIPT_REASONING_EFFORT", "").strip()
-    if reasoning_effort:
-        body["reasoning_effort"] = reasoning_effort
     return {
         "body": body,
         "header": header,

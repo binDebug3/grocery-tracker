@@ -445,7 +445,8 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         "messages": [
                             {"role": "user", "content": "Reply with the word ready."}
                         ],
-                        "max_tokens": 32,
+                        "max_tokens": 128,
+                        **receipt_ai.reasoning_options(configured[1]),
                     },
                 )
                 if not response.strip():
