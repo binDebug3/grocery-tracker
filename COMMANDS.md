@@ -129,15 +129,19 @@ For Gemma on Ollama, set `GROCERY_AI_RECEIPT_REASONING_EFFORT=none` to
 reserve the receipt response budget for the requested JSON. Leave the setting
 blank for providers without compatible reasoning controls.
 
-The main Compose file uses an internal app network. If this instance is
-approved to reach a provider outside that network, add `compose.ai.yml` as
-the second Compose file for both validation and deployment. It attaches an
-outbound-capable bridge to the app only. From the service directory, validate
-the combined files with:
+The main Compose file uses an internal app network. For an approved
+deployment that needs to reach a provider outside that network, opt in once
+on the VM from the Grocery service directory:
 
 ```sh
-sudo docker compose -f compose.yml -f compose.ai.yml config -q
+ln -s compose.ai.yml compose.override.yml
 ```
+
+`stewfam start grocery` now includes the AI overlay for validation and
+startup on that checkout. Check the selected files with
+`stewfam start grocery --dry-run`. If you invoke Compose directly with
+explicit `-f` arguments, include both files. The bridge only attaches to
+the Grocery web app.
 
 After deploying the approved Git revision, test with a receipt fixture that
 has a missing purchase date or a totals mismatch. Cancel the preview once
@@ -148,5 +152,6 @@ untouched review gets a readable name and an active category, and that a
 saved draft keeps manual edits. In Insights, use two
 same-unit fixture items with similar names. Verify the suggestion count
 updates and the merge saves only after you choose which name to keep. Disable AI in Settings
-to stop receipt checks. To remove the outbound network, recreate the app
-from the base Compose file during an authorized maintenance window.
+to stop receipt checks. To remove the outbound network, unlink the local
+`compose.override.yml` and recreate Grocery during an authorized
+maintenance window.
