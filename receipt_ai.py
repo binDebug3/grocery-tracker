@@ -385,7 +385,7 @@ def prepare_merges(
                 {"role": "system", "content": MERGE_INSTRUCTIONS},
                 {"role": "user", "content": json.dumps(pairs, ensure_ascii=False)},
             ],
-            "max_tokens": 1000,
+            "max_tokens": 10_000,
         },
     }
 
