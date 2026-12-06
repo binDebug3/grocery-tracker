@@ -122,8 +122,9 @@ OpenAI-compatible chat-completions URL, set `GROCERY_AI_MODEL`, and add
 for hosted providers. For a local provider use an address reachable from the
 app container. Tracker owners choose whether receipt checks and merge suggestions run and whether
 each request needs preview approval. Test with a synthetic message from
-Settings. The app uses a 125-second provider timeout to allow for cold model
-loads. For a local provider that has moved, check both its listener address
+Settings. The app allows 125 seconds for a provider response. OAuth2 Proxy
+allows 150 seconds so it can return the app's result after a cold model load.
+For a local provider that has moved, check both its listener address
 and reachability from inside the Grocery container before testing inference.
 For Gemma on Ollama, set `GROCERY_AI_RECEIPT_REASONING_EFFORT=none` to
 reserve the receipt response budget for the requested JSON. Leave the setting

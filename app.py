@@ -17,6 +17,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 import accounts
@@ -449,13 +450,23 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 )
                 if not response.strip():
                     raise ValueError("Provider returned empty text")
-            except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
-                self.send_json(
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                    {"error": "Could not reach the configured AI model"},
-                )
+            except HTTPError as exc:
+                error = f"The AI provider returned HTTP {exc.code}. Check the provider configuration."
+            except OSError as exc:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                if isinstance(reason, TimeoutError):
+                    error = (
+                        "The AI model timed out. If it is still loading, try again "
+                        "once it is ready."
+                    )
+                else:
+                    error = "Grocery could not connect to the AI provider. Check its address and network."
+            except (ValueError, TypeError, KeyError, IndexError):
+                error = "The AI provider did not return a usable answer. Check the configured model."
+            else:
+                self.send_json(HTTPStatus.OK, {"status": "ready"})
                 return
-            self.send_json(HTTPStatus.OK, {"status": "ready"})
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": error})
             return
         elif action in {"archive-category", "restore-category"}:
             count = payload.get("expected_count")

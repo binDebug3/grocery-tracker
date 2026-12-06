@@ -103,7 +103,16 @@ async function request(path, options = {}) {
     path += `?tracker=${encodeURIComponent(activeTracker.id)}`;
   }
   const response = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...options});
-  const result = await response.json();
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    if (response.status === 502 || response.status === 504) {
+      throw new Error(`The proxy could not get a response from Grocery Tracker (HTTP ${response.status}). Try again.`);
+    }
+    if (!response.ok) throw new Error(`Grocery Tracker request failed (HTTP ${response.status}).`);
+    throw new Error('Grocery Tracker returned an unexpected response. Reload the page and try again.');
+  }
   if (!response.ok) {
     const error = new Error(result.error || `Request failed (${response.status})`);
     error.details = result;
@@ -2684,7 +2693,9 @@ aiTestButton.addEventListener('click', async () => {
     await trackerAction('test-ai', {});
     aiSettingsStatus.textContent = 'AI provider connected.';
   } catch (error) {
-    aiSettingsStatus.textContent = error.message;
+    aiSettingsStatus.textContent = error instanceof TypeError
+      ? 'The browser could not reach Grocery Tracker. Check your connection and try again.'
+      : error.message;
   } finally {
     aiTestButton.disabled = false;
   }
