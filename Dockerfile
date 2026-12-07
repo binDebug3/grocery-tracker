@@ -9,6 +9,8 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
     && chown 10001:10001 /data
 
 COPY hosts/vm-docker/services/grocery/app.py /app/app.py
+COPY hosts/vm-docker/services/grocery/ai_requests.py /app/ai_requests.py
+COPY hosts/vm-docker/services/grocery/tracker_requests.py /app/tracker_requests.py
 COPY hosts/vm-docker/services/grocery/accounts.py /app/accounts.py
 COPY hosts/vm-docker/services/grocery/receipt_ai.py /app/receipt_ai.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py

@@ -18,13 +18,13 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 import accounts
 import item_rules
-import receipt_ai
 import store
+from ai_requests import review_with_ai, suggest_merges_with_ai
+from tracker_requests import manage_trackers
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("GROCERY_DATA_DIR", ROOT / "data"))
@@ -211,325 +211,6 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return None
         return tracker_id
 
-    def ai_preferences(
-        self, connection: sqlite3.Connection, tracker_id: str
-    ) -> tuple[bool, bool]:
-        """Return opt-in and preview preferences for the selected tracker.
-
-        Parameters
-        ----------
-        connection : sqlite3.Connection
-            Open grocery database.
-        tracker_id : str
-            Authorized tracker.
-
-        Returns
-        -------
-        tuple[bool, bool]
-            Enabled and preview values, using opt-in defaults.
-        """
-        row = connection.execute(
-            "SELECT enabled, preview FROM tracker_ai_settings WHERE tracker_id = ?",
-            (tracker_id,),
-        ).fetchone()
-        return (bool(row["enabled"]), bool(row["preview"])) if row else (False, True)
-
-    def review_with_ai(self, receipt_id: str, payload: dict[str, Any]) -> None:
-        """Preview or run an evidence-linked check of an authorized receipt.
-
-        Parameters
-        ----------
-        receipt_id : str
-            Target receipt.
-        payload : dict[str, Any]
-            Preview fingerprint supplied after user approval, if required.
-        """
-        with closing(store.connect(DATA_DIR)) as connection:
-            tracker_id = self.tracker_access(connection, "", receipt_id)
-            if tracker_id is None:
-                return
-            enabled, preview = self.ai_preferences(connection, tracker_id)
-            configured = receipt_ai.provider()
-            if not enabled or configured is None:
-                self.send_json(HTTPStatus.OK, {"status": "skipped"})
-                return
-            receipt = store.get_receipt(connection, receipt_id)
-            categories = item_rules.list_categories(connection, tracker_id)
-        if receipt is None:
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
-            return
-        self.send_ai_suggestions(
-            configured[0],
-            payload,
-            preview,
-            receipt_ai.prepare_check(receipt, configured[1], categories),
-            receipt_ai.read_suggestions,
-        )
-
-    def suggest_merges_with_ai(self, path: str, payload: dict[str, Any]) -> None:
-        """Review shortlisted item pairs for one authorized tracker.
-
-        Parameters
-        ----------
-        path : str
-            Merge suggestion endpoint path.
-        payload : dict[str, Any]
-            Known result revision or fingerprint for an approved preview.
-        """
-        with closing(store.connect(DATA_DIR)) as connection:
-            tracker_id = self.tracker_access(connection, path)
-            if tracker_id is None:
-                return
-            enabled, preview = self.ai_preferences(connection, tracker_id)
-            configured = receipt_ai.provider()
-            if not enabled or configured is None:
-                self.send_json(HTTPStatus.OK, {"status": "skipped"})
-                return
-            purchases = store.list_insight_purchases(connection, tracker_id)
-        url, model = configured
-        self.send_ai_suggestions(
-            url,
-            payload,
-            preview,
-            receipt_ai.prepare_merges(purchases, model),
-            receipt_ai.read_merge_suggestions,
-        )
-
-    def send_ai_suggestions(
-        self,
-        url: str,
-        payload: dict[str, Any],
-        preview: bool,
-        check: dict[str, Any] | None,
-        read_result: Callable[[str, dict[str, Any]], list[dict[str, Any]]],
-    ) -> None:
-        """Apply preview and result validation to one provider request.
-
-        Parameters
-        ----------
-        url : str
-            Configured provider URL.
-        payload : dict[str, Any]
-            Optional approval and already reviewed revision.
-        preview : bool
-            Whether the tracker requires preview approval.
-        check : dict[str, Any] or None
-            Prepared provider body and trusted local context.
-        read_result : callable
-            Validator for the task-specific response.
-        """
-        if check is None:
-            self.send_json(HTTPStatus.OK, {"status": "skipped"})
-            return
-        body = check["body"]
-        fingerprint = receipt_ai.check_fingerprint(url, body)
-        approved = payload.get("approval")
-        if payload.get("known") == fingerprint:
-            self.send_json(HTTPStatus.OK, {"status": "unchanged"})
-            return
-        if (preview or approved is not None) and approved != fingerprint:
-            self.send_json(
-                HTTPStatus.OK,
-                {
-                    "status": "preview",
-                    "destination": url,
-                    "body": body,
-                    "approval": fingerprint,
-                },
-            )
-            return
-        try:
-            suggestions = read_result(receipt_ai.chat(url, body), check)
-        except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
-            self.send_json(HTTPStatus.OK, {"status": "unavailable"})
-            return
-        self.send_json(
-            HTTPStatus.OK,
-            {"status": "checked", "suggestions": suggestions, "revision": fingerprint},
-        )
-
-    def manage_trackers(
-        self, connection: sqlite3.Connection, path: str, payload: dict[str, Any]
-    ) -> None:
-        """Serve tracker selection, administration, and invitations."""
-        account = self.account()
-        if account is None:
-            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required"})
-            return
-        if path == "/api/trackers" and self.command == "GET":
-            self.send_json(
-                HTTPStatus.OK,
-                {
-                    "trackers": accounts.list_trackers(connection, account),
-                    "user_id": account.user_id,
-                },
-            )
-            return
-        if path == "/api/trackers/accept" and self.command == "POST":
-            tracker_id = accounts.accept_invite(
-                connection, account, str(payload.get("token", ""))
-            )
-            if tracker_id:
-                connection.commit()
-                self.send_json(HTTPStatus.OK, {"id": tracker_id})
-            else:
-                self.send_json(
-                    HTTPStatus.NOT_FOUND, {"error": "Invitation unavailable"}
-                )
-            return
-        if path == "/api/trackers" and self.command == "POST":
-            name = str(payload.get("name", "")).strip()
-            if not 1 <= len(name) <= 100:
-                raise ValueError("Enter a tracker name of up to 100 characters")
-            tracker_id = accounts.create_tracker(connection, account, name)
-            connection.commit()
-            self.send_json(HTTPStatus.CREATED, {"id": tracker_id})
-            return
-        segments = path.removeprefix("/api/trackers/").split("/")
-        tracker_id = segments[0]
-        if self.command != "GET":
-            connection.execute("BEGIN IMMEDIATE")
-        tracker = accounts.membership(connection, account, tracker_id)
-        if tracker is None or tracker["role"] not in {"owner", "admin"}:
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Tracker unavailable"})
-            return
-        action = segments[1] if len(segments) == 2 else ""
-        if action == "ai-settings" and self.command == "GET":
-            enabled, preview = self.ai_preferences(connection, tracker_id)
-            configured = receipt_ai.provider()
-            self.send_json(
-                HTTPStatus.OK,
-                {
-                    "enabled": enabled,
-                    "preview": preview,
-                    "provider": {"url": configured[0], "model": configured[1]}
-                    if configured
-                    else None,
-                },
-            )
-            return
-        if action == "category-counts" and self.command == "GET":
-            self.send_json(
-                HTTPStatus.OK, item_rules.category_item_counts(connection, tracker_id)
-            )
-            return
-        if action == "access" and self.command == "GET":
-            members = connection.execute(
-                "SELECT user_id, CASE WHEN user_id = ? THEN ? "
-                "ELSE COALESCE(NULLIF(email, ''), 'Tracker member') END "
-                "AS label, role "
-                "FROM tracker_members WHERE tracker_id = ? ORDER BY role DESC, label",
-                (account.user_id, account.display_name or account.email, tracker_id),
-            )
-            invites = connection.execute(
-                "SELECT token_hash AS id, email FROM tracker_invites "
-                "WHERE tracker_id = ? AND expires_at > unixepoch()",
-                (tracker_id,),
-            )
-            self.send_json(
-                HTTPStatus.OK,
-                {
-                    "members": [dict(row) for row in members],
-                    "invites": [dict(row) for row in invites],
-                },
-            )
-            return
-        if self.command != "POST":
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown tracker action"})
-            return
-        result: dict[str, Any] = {"id": tracker_id}
-        if action == "rename":
-            name = str(payload.get("name", "")).strip()
-            if not 1 <= len(name) <= 100:
-                raise ValueError("Enter a tracker name of up to 100 characters")
-            connection.execute(
-                "UPDATE trackers SET name = ? WHERE id = ?", (name, tracker_id)
-            )
-        elif action == "ai-settings":
-            new_enabled, new_preview = payload.get("enabled"), payload.get("preview")
-            if type(new_enabled) is not bool or type(new_preview) is not bool:
-                raise ValueError("Choose whether to enable AI and preview requests")
-            if new_enabled and receipt_ai.provider() is None:
-                raise ValueError(
-                    "The server operator must configure an AI provider first"
-                )
-            connection.execute(
-                "INSERT INTO tracker_ai_settings VALUES (?, ?, ?) "
-                "ON CONFLICT(tracker_id) DO UPDATE SET enabled=excluded.enabled, preview=excluded.preview",
-                (tracker_id, new_enabled, new_preview),
-            )
-        elif action == "test-ai":
-            configured = receipt_ai.provider()
-            if configured is None:
-                raise ValueError(
-                    "The server operator must configure an AI provider first"
-                )
-            connection.rollback()
-            try:
-                response = receipt_ai.chat(
-                    configured[0],
-                    {
-                        "model": configured[1],
-                        "messages": [
-                            {"role": "user", "content": "Reply with the word ready."}
-                        ],
-                        "max_tokens": 128,
-                        **receipt_ai.reasoning_options(configured[1]),
-                    },
-                )
-                if not response.strip():
-                    raise ValueError("Provider returned empty text")
-            except HTTPError as exc:
-                error = f"The AI provider returned HTTP {exc.code}. Check the provider configuration."
-            except OSError as exc:
-                reason = exc.reason if isinstance(exc, URLError) else exc
-                if isinstance(reason, TimeoutError):
-                    error = (
-                        "The AI model timed out. If it is still loading, try again "
-                        "once it is ready."
-                    )
-                else:
-                    error = "Grocery could not connect to the AI provider. Check its address and network."
-            except (ValueError, TypeError, KeyError, IndexError):
-                error = "The AI provider did not return a usable answer. Check the configured model."
-            else:
-                self.send_json(HTTPStatus.OK, {"status": "ready"})
-                return
-            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": error})
-            return
-        elif action in {"archive-category", "restore-category"}:
-            count = payload.get("expected_count")
-            if count is not None and (type(count) is not int or count < 0):
-                raise ValueError("Enter a valid item count")
-            item_rules.set_category_archived(
-                connection,
-                tracker_id,
-                str(payload.get("name", "")).strip(),
-                action == "archive-category",
-                count,
-            )
-        elif action == "invite":
-            email = str(payload.get("email", "")).strip().casefold()
-            if "@" not in email or len(email) > 254:
-                raise ValueError("Enter the recipient's Authentik email")
-            result["token"] = accounts.issue_invite(connection, tracker_id, email)
-        elif action == "revoke-invite":
-            connection.execute(
-                "DELETE FROM tracker_invites WHERE tracker_id = ? AND token_hash = ?",
-                (tracker_id, str(payload.get("id", ""))),
-            )
-        elif action == "remove-member":
-            connection.execute(
-                "DELETE FROM tracker_members WHERE tracker_id = ? "
-                "AND user_id = ? AND role = 'member'",
-                (tracker_id, str(payload.get("id", ""))),
-            )
-        else:
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown tracker action"})
-            return
-        connection.commit()
-        self.send_json(HTTPStatus.OK, result)
-
     def send_json(self, status: HTTPStatus, value: Any) -> None:
         """Send a JSON response.
 
@@ -577,7 +258,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/trackers" or path.startswith("/api/trackers/"):
             with closing(store.connect(DATA_DIR)) as connection:
-                self.manage_trackers(connection, path, {})
+                manage_trackers(self, connection, path, {})
             return
         route = self.receipt_route(path)
         if path.startswith("/api/receipts/") and route is None:
@@ -673,14 +354,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 return
             receipt_id, action = route or ("", "")
             if action == "ai-review":
-                self.review_with_ai(receipt_id, payload)
+                review_with_ai(self, DATA_DIR, receipt_id, payload)
                 return
             if path == "/api/insights/merge-suggestions":
-                self.suggest_merges_with_ai(path, payload)
+                suggest_merges_with_ai(self, DATA_DIR, path, payload)
                 return
             with closing(store.connect(DATA_DIR)) as connection:
                 if path == "/api/trackers" or path.startswith("/api/trackers/"):
-                    self.manage_trackers(connection, path, payload)
+                    manage_trackers(self, connection, path, payload)
                     return
                 tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
