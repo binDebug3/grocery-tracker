@@ -217,12 +217,17 @@
         <h2 id="merge-suggestions-title">Possible merges</h2>
         <button type="button" class="close-button" id="close-merge-suggestions" aria-label="Close">×</button>
       </div>
+      <p id="merge-suggestion-status" role="status" hidden></p>
       <ul id="merge-suggestion-list"></ul>
     </div>
   </dialog>
   <dialog id="merge-items" aria-labelledby="merge-title">
     <form>
-      <h2 id="merge-title">Merge items</h2>
+      <div class="dialog-head">
+        <h2 id="merge-title">Merge items</h2>
+        <button type="button" class="close-button" id="close-merge-items" aria-label="Close">×</button>
+      </div>
+      <p id="merge-pair-summary" hidden></p>
       <div class="merge-picker" id="merge-source-fields">
         <label for="merge-source-search">Item to rename</label>
         <div class="merge-search">

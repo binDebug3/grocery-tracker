@@ -462,7 +462,10 @@
 #merge-suggestion-list { list-style: none; margin: 6px 0 0; padding: 0; }
 #merge-suggestion-list li { padding-block: 10px; overflow-wrap: anywhere; }
 #merge-suggestion-list .fine-print { display: block; margin: 5px 0 8px; }
-#merge-suggestion-list .plain-link { margin-inline-start: 8px; }
+#merge-suggestion-list li + li { border-top: 1px solid light-dark(#c7d4c9, #4d6958); }
+#merge-suggestion-list .merge-actions { justify-content: flex-start; gap: 8px; }
+#merge-suggestion-list .merge-actions button { min-width: 0; }
+#merge-pair-summary { font-weight: 650; overflow-wrap: anywhere; }
 #merge-items label[hidden] { display: none; }
 
 .duplicate-review {
@@ -705,10 +708,21 @@
 .merge-search button:disabled { opacity: .62; }
 .merge-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .merge-actions button { min-width: 100px; min-height: 42px; }
-:root[data-theme] #cancel-merge {
+:root[data-theme] :is(#merge-items, #merge-suggestions) .merge-actions .secondary-button {
   background: light-dark(#e0eddf, #355240);
   color: light-dark(#214e33, #e0f7e5);
-  border: 1px solid light-dark(#a5bfa8, #638a70);
+  border: 1px solid light-dark(#789782, #83a58c);
+}
+:root[data-theme] :is(#merge-items, #merge-suggestions) .dialog-head .close-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border: 1px solid light-dark(#789782, #83a58c);
+  border-radius: 9px;
+  background: light-dark(#e0eddf, #355240);
+  color: light-dark(#214e33, #e0f7e5);
+  line-height: 1;
 }
 :root[data-theme] .merge-actions .primary-button:not(:disabled) {
   background: light-dark(#235a39, #8cc69b);

@@ -437,6 +437,7 @@ const mergeDestination = mergeForm.elements.destination;
 const mergeMessage = document.querySelector('#merge-message');
 let mergeGroups = [];
 let suggestedMerge = false;
+let mergeSaving = false;
 
 function mergeNameDistance(left, right) {
   const normalize = name => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -552,6 +553,7 @@ function mergePicker(field, choices, warning, onChange) {
 
   return {
     close,
+    select,
     reset() { selection.value = ''; input.value = ''; close(); },
     enable(enabled) { input.disabled = !enabled; toggle.disabled = !enabled; },
   };
@@ -589,7 +591,7 @@ function updateMergeSelection() {
   const destination = selectedMergeDestination();
   const warning = mergeUnitWarning(source, destination);
   mergeMessage.textContent = warning ? `${warning}. These items cannot be merged yet.` : '';
-  mergeSubmit.disabled = !destination || (!suggestedMerge && (!source || !!warning));
+  mergeSubmit.disabled = mergeSaving || !destination || (!suggestedMerge && (!source || !!warning));
   destinationPicker.enable(suggestedMerge || !!source);
 }
 
@@ -605,18 +607,56 @@ const destinationPicker = mergePicker(
 );
 
 function openMergePicker(groups, suggested) {
+  if (mergeSaving) return;
   suggestedMerge = suggested;
   mergeGroups = groups;
   sourcePicker.reset();
   destinationPicker.reset();
   document.querySelector('#merge-source-fields').hidden = suggested;
+  const summary = document.querySelector('#merge-pair-summary');
+  summary.hidden = !suggested;
+  summary.textContent = suggested ? groups.map(group => group.name).join(' + ') : '';
   updateMergeSelection();
+  if (suggested) destinationPicker.select(preferredMergeDestination(groups));
   mergeDialog.showModal();
+}
+
+function preferredMergeDestination(pair) {
+  return [...pair].sort((left, right) =>
+    allProductItems(right).length - allProductItems(left).length || alphabeticalMergeOrder(left, right)
+  )[0];
+}
+
+async function saveMerge(source, destination, message) {
+  if (mergeSaving) return false;
+  mergeSaving = true;
+  message.textContent = 'Merging…';
+  message.hidden = false;
+  renderMergeSuggestions();
+  try {
+    await saveInsightItems('name', [...allProductItems(source), ...allProductItems(destination)], destination.name);
+  } catch (error) {
+    message.textContent = error.message;
+    return false;
+  } finally {
+    mergeSaving = false;
+    renderMergeSuggestions();
+  }
+  message.textContent = '';
+  renderProductList();
+  return true;
 }
 
 document.querySelector('#open-merge').addEventListener('click', () => openMergePicker(manualMergeGroups(), false));
 document.querySelector('#cancel-merge').addEventListener('click', () => mergeDialog.close());
-mergeDialog.addEventListener('close', () => { sourcePicker.close(); destinationPicker.close(); });
+document.querySelector('#close-merge-items').addEventListener('click', () => mergeDialog.close());
+mergeDialog.addEventListener('close', () => {
+  sourcePicker.close();
+  destinationPicker.close();
+  if (suggestedMerge && mergeSuggestionsDialog.open && !mergeSuggestionsDialog.contains(document.activeElement)) {
+    focusMergeSuggestions();
+  }
+});
 mergeForm.addEventListener('submit', async event => {
   event.preventDefault();
   const destination = mergeGroups.find(group => group.key === mergeDestination.value);
@@ -624,23 +664,16 @@ mergeForm.addEventListener('submit', async event => {
     ? mergeGroups.find(group => group !== destination)
     : mergeGroups.find(group => group.key === mergeSource.value);
   if (!source || !destination || source.key === destination.key || source.unit !== destination.unit) return;
-  const button = mergeForm.querySelector('[type="submit"]');
-  if (button.disabled) return;
-  button.disabled = true;
-  try {
-    await saveInsightItems('name', [...allProductItems(source), ...allProductItems(destination)], destination.name);
-    mergeDialog.close();
-    renderProductList();
-  } catch (error) {
-    mergeMessage.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
+  if (mergeSubmit.disabled) return;
+  mergeSubmit.disabled = true;
+  if (await saveMerge(source, destination, mergeMessage)) mergeDialog.close();
+  mergeSubmit.disabled = false;
 });
 
 const mergeSuggestionsButton = document.querySelector('#open-merge-suggestions');
 const mergeSuggestionsDialog = document.querySelector('#merge-suggestions');
 const mergeSuggestionList = document.querySelector('#merge-suggestion-list');
+const mergeSuggestionStatus = document.querySelector('#merge-suggestion-status');
 const dismissedMergePairs = new Set();
 let mergeSuggestions = [];
 let mergeRevision = null;
@@ -649,6 +682,10 @@ let mergeRefreshVersion = 0;
 
 function mergePairKey(suggestion) {
   return JSON.stringify([suggestion.unit, ...suggestion.items.map(name => name.toLowerCase()).sort()]);
+}
+
+function focusMergeSuggestions() {
+  (mergeSuggestionList.querySelector('button:not(:disabled)') || document.querySelector('#close-merge-suggestions')).focus();
 }
 
 function renderMergeSuggestions() {
@@ -666,20 +703,33 @@ function renderMergeSuggestions() {
     const row = document.createElement('li');
     const title = document.createElement('strong');
     title.textContent = pair.map(group => group.name).join(' / ');
+    const destination = preferredMergeDestination(pair);
     const detail = label(`${unitDescription(suggestion.unit)} · ${suggestion.reason}`, 'fine-print');
-    const review = document.createElement('button');
-    review.type = 'button'; review.className = 'secondary-button'; review.textContent = 'Review merge';
-    review.addEventListener('click', () => {
-      mergeSuggestionsDialog.close();
-      openMergePicker(pair, true);
+    const keep = label(`Keep ${destination.name}`, 'fine-print');
+    const actions = document.createElement('div');
+    actions.className = 'merge-actions';
+    const accept = document.createElement('button');
+    accept.type = 'button'; accept.className = 'primary-button'; accept.textContent = 'Accept';
+    accept.disabled = mergeSaving;
+    accept.addEventListener('click', async () => {
+      await saveMerge(pair.find(group => group !== destination), destination, mergeSuggestionStatus);
+      if (!mergeSuggestionStatus.textContent) mergeSuggestionStatus.hidden = true;
+      if (mergeSuggestionsDialog.open && !mergeDialog.open) focusMergeSuggestions();
     });
+    const review = document.createElement('button');
+    review.type = 'button'; review.className = 'secondary-button'; review.textContent = 'Review';
+    review.disabled = mergeSaving;
+    review.addEventListener('click', () => openMergePicker(pair, true));
     const dismiss = document.createElement('button');
-    dismiss.type = 'button'; dismiss.className = 'plain-link'; dismiss.textContent = 'Dismiss';
+    dismiss.type = 'button'; dismiss.className = 'secondary-button'; dismiss.textContent = 'Dismiss';
+    dismiss.disabled = mergeSaving;
     dismiss.addEventListener('click', () => {
       dismissedMergePairs.add(mergePairKey(suggestion));
       renderMergeSuggestions();
+      focusMergeSuggestions();
     });
-    row.append(title, detail, review, dismiss);
+    actions.append(accept, review, dismiss);
+    row.append(title, detail, keep, actions);
     mergeSuggestionList.append(row);
   }
 }
@@ -725,6 +775,11 @@ function scheduleMergeSuggestions() {
 
 mergeSuggestionsButton.addEventListener('click', () => mergeSuggestionsDialog.showModal());
 document.querySelector('#close-merge-suggestions').addEventListener('click', () => mergeSuggestionsDialog.close());
+for (const dialog of [mergeDialog, mergeSuggestionsDialog]) {
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
+}
 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();

@@ -49,8 +49,10 @@ available if the provider is unavailable.
 With AI enabled, Insights checks same-unit item pairs after relevant edits
 and when the view opens. The provider sees shortlisted names, units, and
 why each pair was selected. **View possible merges** shows the suggestions.
-Choose the saved name and confirm to merge, or dismiss a suggestion for the
-current session. See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
+Accept keeps the name shown in the list, chosen by purchase count with an
+alphabetical tiebreaker. Review shows both names and lets you choose which to
+keep. Cancel or Merge returns to the suggestions list. Dismiss hides a
+suggestion for the session. See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
 
 ## Coming Up
 
