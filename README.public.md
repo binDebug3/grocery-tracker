@@ -28,4 +28,4 @@ your reverse proxy. [Environment template](.env.example)
 The stack includes OAuth2 Proxy, a RapidOCR worker, Temporal, and PostgreSQL
 for workflow history. Preserve the receipt data volume, including photos
 and SQLite, and back up the Temporal databases. Optional AI checks require
-a separately configured provider. [Container and recovery guide](README.md#run-with-docker)
+a separately configured provider. [Container and recovery commands](COMMANDS.md)
