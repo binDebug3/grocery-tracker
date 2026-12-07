@@ -1,4 +1,7 @@
-import {emptyState, inPeriod, itemRows, label, loadCategories, metric, money, purchaseDate, renderBars, request, showView, totalsBy} from './app.js';
+import {
+  emptyState, inPeriod, itemRows, label, loadCategories, metric, money, purchaseDate,
+  renderBars, request, showView, totalsBy,
+} from './app.js';
 import {manualMergeGroups, scheduleMergeSuggestions} from './merge-review.js';
 import {openReceipt} from './receipt-review.js';
 
@@ -526,4 +529,7 @@ function openProduct(key, fromHistory = false, allTime = false) {
 document.querySelector('#insights-period').addEventListener('change', loadInsights);
 document.querySelector('#product-search').addEventListener('input', renderProductList);
 
-export {allProductItems, loadInsights, openProduct, productGroups, purchases, renderProductList, saveInsightItems, setPurchases, unitDescription};
+export {
+  allProductItems, loadInsights, openProduct, productGroups, purchases,
+  renderProductList, saveInsightItems, setPurchases, unitDescription,
+};

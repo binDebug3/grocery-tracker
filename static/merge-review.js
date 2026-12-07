@@ -1,5 +1,8 @@
 import {itemRows, label, request, views} from './app.js';
-import {allProductItems, productGroups, purchases, renderProductList, saveInsightItems, unitDescription} from './insights.js';
+import {
+  allProductItems, productGroups, purchases, renderProductList, saveInsightItems,
+  unitDescription,
+} from './insights.js';
 import {previewAI} from './receipt-review.js';
 
 const mergeDialog = document.querySelector('#merge-items');
