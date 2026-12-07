@@ -114,6 +114,16 @@
 .review-primary-fields .needs-attention input,.review-primary-fields .needs-attention .money-input{border-color:#dba46d;background:#fffaf5}
 .primary-button:disabled{cursor:default;background:#e4eae2;color:#5f7666}
 .item-category input[hidden]{display:none}
+.item-category.ai-category-unverified { flex-wrap: wrap; }
+.ai-category-unverified select:not(:focus-visible) {
+  outline: 2px dashed light-dark(#815318, #efbf75);
+  outline-offset: 1px;
+}
+.ai-category-note {
+  font-size: 10px;
+  font-weight: 650;
+  color: light-dark(#704814, #efbf75);
+}
 .item-category input:not([hidden]){display:block;width:100%;margin-top:4px;background:#fff;border:1px solid #9fc9a5;color:#243429}
 .photo-picker>.selected-photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:9px}.selected-photo-grid:empty{display:none}.selected-photo{position:relative;min-width:0;border:1px solid #b9d0bc;border-radius:10px;overflow:hidden;background:#f3f7f1}.selected-photo-open{display:block;width:100%;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;text-align:left}.selected-photo-open img{display:block;width:100%;height:96px;object-fit:cover}.selected-photo-open span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 7px;font-size:11px;color:#365940}.photo-picker .selected-photo-remove{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:#fff;color:#1e3929;font-size:22px;box-shadow:0 1px 5px #0004}.photo-picker>.photo-actions{display:flex;gap:8px}.processing-banner{display:flex;align-items:center;gap:9px;margin:0 0 15px;padding:11px 13px;border-radius:9px;background:#eaf3e9;color:#28543a;font-size:13px;font-weight:650}.processing-banner[hidden]{display:none}.processing-banner::before{content:"";width:14px;height:14px;flex:none;border:2px solid #8cb79a;border-top-color:#245738;border-radius:50%;animation:processing-spin 1s linear infinite}@keyframes processing-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.processing-banner::before{animation:none}}
 .processing-banner[data-state=error]{background:#fff1e9;color:#8c4a2d}.processing-banner[data-state=error]::before{display:none}

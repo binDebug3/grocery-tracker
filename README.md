@@ -40,8 +40,9 @@ An instance operator can configure a chat-completions provider. A tracker
 owner can enable checks in Settings. The receipt parser provides the first
 draft. When a receipt opens for review, AI can expand clear printed item
 abbreviations and fill missing categories from the tracker’s active list.
-These suggestions fill untouched review fields and can be edited before
-confirmation. Existing drafts retain their values and show applicable changes
+These suggestions fill untouched review fields. Predicted categories have a
+dashed outline and an **AI · Unverified** label until you change the category
+or confirm the receipt. Existing drafts retain their values and show applicable changes
 as suggestions. Reviewers apply factual corrections individually against
 cited OCR lines. Preview is enabled by default. The parsed draft remains
 available if the provider is unavailable.

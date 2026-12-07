@@ -1311,6 +1311,14 @@ function removeReviewItem(editor) {
   document.querySelector('#undo-item-removal').focus({preventScroll: true});
 }
 
+function markPredictedCategory(select, predicted) {
+  const category = select.closest('.item-category');
+  category.classList.toggle('ai-category-unverified', predicted);
+  category.querySelector('.ai-category-note').hidden = !predicted;
+  if (predicted) select.setAttribute('aria-description', 'AI prediction, unverified');
+  else select.removeAttribute('aria-description');
+}
+
 function addItem(item = {}, placement = 'bottom') {
   const editor = document.createElement('div'); editor.className = 'item-editor';
   if (item.name && item.price_cents == null) editor.classList.add('needs-price');
@@ -1396,9 +1404,16 @@ function addItem(item = {}, placement = 'bottom') {
   if (!categories.includes(savedCategory)) select.add(new Option(savedCategory, savedCategory));
   select.value = savedCategory;
   category.append(select);
+  const aiNote = label('AI · Unverified', 'ai-category-note');
+  aiNote.setAttribute('aria-hidden', 'true');
+  category.append(aiNote);
+  markPredictedCategory(select, item.category_predicted === true && savedCategory !== 'Uncategorized');
   const newOption = document.createElement('option'); newOption.value = '__new__'; newOption.textContent = '＋ New category'; select.append(newOption);
   const newCategory = document.createElement('input'); newCategory.type = 'text'; newCategory.maxLength = 80; newCategory.setAttribute('aria-label', 'New category name'); newCategory.hidden = true; category.append(newCategory);
-  select.addEventListener('change', () => { if (select.value === '__new__') { newCategory.hidden = false; newCategory.focus(); } });
+  select.addEventListener('change', () => {
+    markPredictedCategory(select, false);
+    if (select.value === '__new__') { newCategory.hidden = false; newCategory.focus(); }
+  });
   function finishCategory() {
     if (newCategory.hidden) return;
     const name = newCategory.value.trim(); newCategory.hidden = true; newCategory.value = '';
@@ -1488,6 +1503,7 @@ function draftPayload() {
     name: editor.querySelector('.item-name input').value, remember_name: editor.querySelector('.item-remember input').checked,
     remember_choice: editor.querySelector('.item-remember').dataset.choice || '',
     category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value,
+    category_predicted: !!editor.querySelector('.ai-category-unverified'),
     unit: editor.querySelector('.item-unit input').value, price_text: editor.querySelector('.item-price input').value,
   }));
   return {fields, items};
@@ -1712,6 +1728,12 @@ function previewAI(check) {
   });
 }
 
+function applyReceiptAIValue(input, field, value) {
+  input.value = field.endsWith('_cents') ? (value / 100).toFixed(2) : value;
+  if (field === 'category') markPredictedCategory(input, true);
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
 function renderReceiptAI(check) {
   aiReviewPanel.hidden = !check || check.status === 'skipped';
   aiReviewProposals.replaceChildren();
@@ -1766,8 +1788,7 @@ function renderReceiptAI(check) {
         apply.disabled = true;
         return;
       }
-      input.value = moneyField ? (value / 100).toFixed(2) : value;
-      input.dispatchEvent(new Event('input', {bubbles: true}));
+      applyReceiptAIValue(input, field, value);
       removeProposal();
     });
     dismiss.addEventListener('click', removeProposal);
@@ -1775,8 +1796,7 @@ function renderReceiptAI(check) {
     aiReviewProposals.append(rowElement);
   }
   for (const {input, value, proposal} of prefill) {
-    input.value = value;
-    input.dispatchEvent(new Event('input', {bubbles: true}));
+    applyReceiptAIValue(input, proposal.field, value);
     check.suggestions = check.suggestions.filter(candidate => candidate !== proposal);
   }
   if (prefill.length) {
