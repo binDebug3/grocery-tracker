@@ -1,4 +1,5 @@
-import {activeAccount, activeTracker, archivedCategories, categories, cents, ensureCategory, label, loadCategories, money, nextBatchReceipt, openReceiptImage, purchases, receiptBatch, receipts, request, showView, views} from './app.js';
+import {purchases} from './insights.js';
+import {activeAccount, activeTracker, archivedCategories, categories, cents, ensureCategory, label, loadCategories, money, nextBatchReceipt, openReceiptImage, receiptBatch, receipts, request, showView, views} from './app.js';
 
 let currentReceipt = null;
 let reviewPollTimer = null;
