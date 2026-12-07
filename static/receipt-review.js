@@ -1,5 +1,11 @@
+import {openReceiptImage} from './receipt-image.js';
+import {markBatchReceiptReviewed, receipts} from './receipt-list.js';
+import {activeAccount, activeTracker} from './settings.js';
 import {purchases} from './insights.js';
-import {activeAccount, activeTracker, archivedCategories, categories, cents, ensureCategory, label, loadCategories, money, nextBatchReceipt, openReceiptImage, receiptBatch, receipts, request, showView, views} from './app.js';
+import {
+  archivedCategories, categories, cents, ensureCategory, label, loadCategories, money,
+  request, showView, views,
+} from './app.js';
 
 let currentReceipt = null;
 let reviewPollTimer = null;
@@ -984,12 +990,8 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
     reviewFormDirty = false;
     if (views.review.hidden) return;
     if (!wasConfirmed) {
-      const entry = receiptBatch.find(photo => photo.state === 'new' && photo.id === receiptId);
-      if (entry) {
-        entry.reviewed = true;
-        const next = nextBatchReceipt(receiptId);
-        if (next) { await openReceipt(next.id); return; }
-      }
+      const next = markBatchReceiptReviewed(receiptId);
+      if (next) { await openReceipt(next.id); return; }
       currentReceipt = null;
       showView('home');
       return;
@@ -1011,4 +1013,7 @@ function leaveReceiptReview() {
   if (duplicateComparison.open) duplicateComparison.close();
 }
 
-export {currentReceipt, leaveReceiptReview, openReceipt, previewAI, receiptOpenVersion, reviewFormDirty, saveDraft};
+export {
+  currentReceipt, leaveReceiptReview, openReceipt, previewAI, receiptOpenVersion,
+  reviewFormDirty, saveDraft,
+};
