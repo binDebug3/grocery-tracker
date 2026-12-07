@@ -17,8 +17,12 @@ import catalog
 from receipt_parser import PARSER_VERSION, SMITHS_HEADER, WEIGHT_UNITS, parse_lines
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+
+class ReviewConflict(Exception):
+    """Signal that a receipt changed after the editor loaded it."""
 
 
 def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:
@@ -194,6 +198,17 @@ def initialize_schema(
         connection.execute("ALTER TABLE receipts ADD COLUMN tax_cents INTEGER")
     if "deleted_at" not in columns:
         connection.execute("ALTER TABLE receipts ADD COLUMN deleted_at TEXT")
+    if "revision" not in columns:
+        connection.execute(
+            "ALTER TABLE receipts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+        )
+    connection.execute(
+        "CREATE TRIGGER IF NOT EXISTS receipt_revision_after_item_edit "
+        "AFTER UPDATE OF name, category ON items "
+        "WHEN OLD.name != NEW.name OR OLD.category != NEW.category "
+        "BEGIN UPDATE receipts SET revision = revision + 1 "
+        "WHERE id = NEW.receipt_id; END"
+    )
     item_columns = {
         str(row["name"])
         for row in connection.execute("PRAGMA table_info(items)").fetchall()
@@ -838,7 +853,11 @@ def get_receipt(
 
 
 def save_review_draft(
-    connection: sqlite3.Connection, receipt_id: str, payload: dict[str, Any]
+    connection: sqlite3.Connection,
+    receipt_id: str,
+    payload: dict[str, Any],
+    *,
+    tracker_id: str | None = None,
 ) -> bool:
     """Persist incomplete review fields without confirming a purchase.
 
@@ -851,17 +870,14 @@ def save_review_draft(
     payload : dict[str, Any]
         Editable form values, including incomplete item prices.
 
+    tracker_id : str or None
+        Tracker scope for an authorized request.
+
     Returns
     -------
     bool
         Whether an active unconfirmed receipt was found.
     """
-    row = connection.execute(
-        "SELECT status FROM receipts WHERE id = ? AND deleted_at IS NULL",
-        (receipt_id,),
-    ).fetchone()
-    if row is None or row["status"] == "confirmed":
-        return False
     items = payload.get("items")
     if not isinstance(items, list) or len(items) > 300:
         raise ValueError("Draft items must be a list of at most 300 entries")
@@ -869,17 +885,23 @@ def save_review_draft(
     if len(encoded.encode("utf-8")) > 200_000:
         raise ValueError("Review draft is too large")
     with connection:
-        connection.execute(
-            "INSERT INTO review_drafts (receipt_id, payload_json) VALUES (?, ?) "
+        result = connection.execute(
+            "INSERT INTO review_drafts (receipt_id, payload_json) "
+            "SELECT id, ? FROM receipts WHERE id = ? AND deleted_at IS NULL "
+            "AND tracker_id = COALESCE(?, tracker_id) AND status != 'confirmed' "
             "ON CONFLICT(receipt_id) DO UPDATE SET payload_json=excluded.payload_json, "
             "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-            (receipt_id, encoded),
+            (encoded, receipt_id, tracker_id),
         )
-    return True
+    return result.rowcount == 1
 
 
 def set_receipt_trashed(
-    connection: sqlite3.Connection, receipt_id: str, trashed: bool
+    connection: sqlite3.Connection,
+    receipt_id: str,
+    trashed: bool,
+    *,
+    tracker_id: str | None = None,
 ) -> bool:
     """Move a receipt into or out of recoverable trash.
 
@@ -892,6 +914,9 @@ def set_receipt_trashed(
     trashed : bool
         Whether to hide the receipt from active views.
 
+    tracker_id : str or None
+        Tracker scope for an authorized request.
+
     Returns
     -------
     bool
@@ -901,8 +926,9 @@ def set_receipt_trashed(
         result = connection.execute(
             "UPDATE receipts SET deleted_at = "
             "CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END "
-            "WHERE id = ?",
-            (trashed, receipt_id),
+            ", revision = revision + 1 WHERE id = ? "
+            "AND tracker_id = COALESCE(?, tracker_id)",
+            (trashed, receipt_id, tracker_id),
         )
     return result.rowcount > 0
 
@@ -1237,7 +1263,11 @@ def set_category_archived(
 
 
 def save_review(
-    connection: sqlite3.Connection, receipt_id: str, payload: dict[str, Any]
+    connection: sqlite3.Connection,
+    receipt_id: str,
+    payload: dict[str, Any],
+    *,
+    tracker_id: str | None = None,
 ) -> bool:
     """Save a human-reviewed purchase without changing its original image.
 
@@ -1250,14 +1280,27 @@ def save_review(
     payload : dict[str, Any]
         Reviewed header and item fields.
 
+    tracker_id : str or None
+        Tracker scope for an authorized request.
+
     Returns
     -------
     bool
         Whether the receipt existed.
     """
     receipt = get_receipt(connection, receipt_id)
-    if receipt is None or receipt["deleted_at"] is not None:
+    if (
+        receipt is None
+        or receipt["deleted_at"] is not None
+        or (tracker_id is not None and receipt["tracker_id"] != tracker_id)
+    ):
         return False
+    revision = receipt["revision"]
+    conflict = (
+        "This receipt changed. Reopen it to review the latest version before saving."
+    )
+    if payload.get("revision", revision) != revision:
+        raise ReviewConflict(conflict)
     items = payload.get("items", [])
     if not isinstance(items, list) or len(items) > 300:
         raise ValueError("Items must be a list of at most 300 entries")
@@ -1302,9 +1345,7 @@ def save_review(
             item.get("remember_name") is True
             and name != str(item.get("raw_name", name)).strip()
         )
-    tracker_id = connection.execute(
-        "SELECT tracker_id FROM receipts WHERE id = ?", (receipt_id,)
-    ).fetchone()["tracker_id"]
+    tracker_id = receipt["tracker_id"]
     fields = (
         merchant,
         str(payload.get("purchased_at", ""))[:40],
@@ -1314,9 +1355,17 @@ def save_review(
         str(payload.get("zip_code", ""))[:20],
         tax,
         total,
-        receipt_id,
     )
     with connection:
+        updated = connection.execute(
+            "UPDATE receipts SET merchant=?, purchased_at=?, street=?, city=?, "
+            "state=?, zip_code=?, tax_cents=?, total_cents=?, "
+            "status='confirmed', revision=revision+1 "
+            "WHERE id=? AND tracker_id=? AND revision=? AND deleted_at IS NULL",
+            (*fields, receipt_id, tracker_id, revision),
+        )
+        if updated.rowcount != 1:
+            raise ReviewConflict(conflict)
         if (
             receipt["status"] != "confirmed"
             and receipt["ocr"]
@@ -1337,7 +1386,7 @@ def save_review(
                     "tax_cents",
                     "total_cents",
                 ),
-                fields[:-1],
+                fields,
                 strict=True,
             )
         )
@@ -1367,12 +1416,6 @@ def save_review(
         )
         connection.execute(
             "DELETE FROM review_drafts WHERE receipt_id = ?", (receipt_id,)
-        )
-        connection.execute(
-            "UPDATE receipts SET merchant=?, purchased_at=?, street=?, city=?, "
-            "state=?, zip_code=?, tax_cents=?, total_cents=?, "
-            "status='confirmed' WHERE id=?",
-            fields,
         )
         connection.execute("DELETE FROM items WHERE receipt_id=?", (receipt_id,))
         for position, item in enumerate(clean_items):

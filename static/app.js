@@ -671,12 +671,15 @@ mergeForm.addEventListener('submit', async event => {
 });
 
 const mergeSuggestionsButton = document.querySelector('#open-merge-suggestions');
+const mergeCheckStatus = document.querySelector('#merge-check-status');
 const mergeSuggestionsDialog = document.querySelector('#merge-suggestions');
 const mergeSuggestionList = document.querySelector('#merge-suggestion-list');
 const mergeSuggestionStatus = document.querySelector('#merge-suggestion-status');
 const dismissedMergePairs = new Set();
 let mergeSuggestions = [];
 let mergeRevision = null;
+let mergeResultStatus = 'skipped';
+let mergeChecking = false;
 let mergeRefreshTimer;
 let mergeRefreshVersion = 0;
 
@@ -695,8 +698,14 @@ function renderMergeSuggestions() {
     const pair = suggestion.items.map(name => groups.get(`${name.toLowerCase()}|${suggestion.unit}`));
     return pair.every(Boolean) ? [{suggestion, pair}] : [];
   });
-  mergeSuggestionsButton.textContent = `View possible merges (${visible.length})`;
-  mergeSuggestionsButton.disabled = !visible.length;
+  const failed = !mergeChecking && mergeResultStatus === 'unavailable';
+  const hasMatches = !mergeChecking && mergeResultStatus === 'checked' && visible.length > 0;
+  mergeSuggestionsButton.hidden = !failed && !hasMatches;
+  mergeSuggestionsButton.textContent = failed ? 'Retry merge check' : `View possible merges (${visible.length})`;
+  mergeCheckStatus.textContent = mergeChecking ? 'Checking for possible merges…'
+    : failed ? 'Could not check for possible merges.'
+    : mergeResultStatus === 'checked' && !hasMatches ? 'No possible merges found.'
+    : '';
   mergeSuggestionList.replaceChildren();
   if (!visible.length) mergeSuggestionList.append(label('No possible merges to review.'));
   for (const {suggestion, pair} of visible) {
@@ -746,7 +755,7 @@ async function refreshMergeSuggestions(version) {
         if (active()) {
           mergeRevision = result.approval;
           mergeSuggestions = [];
-          renderMergeSuggestions();
+          mergeResultStatus = 'skipped';
         }
         return;
       }
@@ -755,13 +764,18 @@ async function refreshMergeSuggestions(version) {
     }
     if (!active()) return;
     mergeRevision = result.revision || null;
+    mergeResultStatus = result.status;
     mergeSuggestions = result.suggestions || [];
-    renderMergeSuggestions();
   } catch (_) {
     if (!active()) return;
     mergeRevision = null;
     mergeSuggestions = [];
-    renderMergeSuggestions();
+    mergeResultStatus = 'unavailable';
+  } finally {
+    if (active()) {
+      mergeChecking = false;
+      renderMergeSuggestions();
+    }
   }
 }
 
@@ -769,11 +783,15 @@ function scheduleMergeSuggestions() {
   if (views.insights.hidden) return;
   clearTimeout(mergeRefreshTimer);
   const version = ++mergeRefreshVersion;
+  mergeChecking = true;
   renderMergeSuggestions();
   mergeRefreshTimer = setTimeout(() => refreshMergeSuggestions(version), 250);
 }
 
-mergeSuggestionsButton.addEventListener('click', () => mergeSuggestionsDialog.showModal());
+mergeSuggestionsButton.addEventListener('click', () => {
+  if (mergeResultStatus === 'unavailable') scheduleMergeSuggestions();
+  else mergeSuggestionsDialog.showModal();
+});
 document.querySelector('#close-merge-suggestions').addEventListener('click', () => mergeSuggestionsDialog.close());
 for (const dialog of [mergeDialog, mergeSuggestionsDialog]) {
   dialog.addEventListener('click', event => {
@@ -1956,6 +1974,10 @@ async function pollReceipt(id) {
   try {
     const updated = await request(`/api/receipts/${id}`);
     if (views.review.hidden || currentReceipt?.id !== id) return;
+    if (updated.revision !== currentReceipt.revision) {
+      document.querySelector('#save-message').textContent = 'This receipt changed. Reopen it to review the latest version.';
+      return;
+    }
     currentReceipt = updated;
     renderDuplicateReview();
     if (['complete', 'failed'].includes(updated.catalog_status)) catalogRequests.delete(id);
@@ -2564,6 +2586,7 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
   if (event.currentTarget.querySelector('[type=submit]').disabled) return;
   const wasConfirmed = currentReceipt.status === 'confirmed';
   const receiptId = currentReceipt.id;
+  payload.revision = currentReceipt.revision;
   const button = event.currentTarget.querySelector('[type=submit]');
   button.disabled = true;
   try {

@@ -8,6 +8,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import socket
 import sqlite3
 import uuid
@@ -18,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlsplit
 
 import accounts
 import receipt_ai
@@ -147,18 +148,44 @@ class GroceryHandler(BaseHTTPRequestHandler):
             name.strip() if isinstance(name, str) else "",
         )
 
-    def tracker_access(self, connection: sqlite3.Connection, path: str) -> str | None:
+    def receipt_route(self, path: str) -> tuple[str, str] | None:
+        """Match a receipt route for the current HTTP method.
+
+        Parameters
+        ----------
+        path : str
+            Request path without a query string.
+
+        Returns
+        -------
+        tuple[str, str] or None
+            Receipt ID and action, or None for an unsupported route.
+        """
+        match = re.fullmatch(r"/api/receipts/([\w-]+)(?:/([a-z-]+))?", path, re.ASCII)
+        if match is None:
+            return None
+        receipt_id, action = match[1], match[2] or ""
+        actions = {
+            "GET": {""},
+            "PUT": {"", "draft"},
+            "POST": {"ai-review", "keep-duplicate", "restore", "catalog"},
+            "DELETE": {""},
+        }
+        return (receipt_id, action) if action in actions[self.command] else None
+
+    def tracker_access(
+        self, connection: sqlite3.Connection, path: str, receipt_id: str | None = None
+    ) -> str | None:
         """Authorize the selected tracker and any requested receipt or photo."""
         account = self.account()
         if account is None:
             self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required"})
             return None
-        tracker_id = parse_qs(urlparse(self.path).query).get("tracker", [""])[0]
+        tracker_id = parse_qs(urlsplit(self.path).query).get("tracker", [""])[0]
         if not tracker_id and not os.environ.get("GROCERY_AUTH_PROXY"):
             tracker_id = store.DEFAULT_TRACKER
         allowed = accounts.membership(connection, account, tracker_id) is not None
-        if allowed and path.startswith("/api/receipts/"):
-            receipt_id = path.split("/")[3]
+        if allowed and receipt_id is not None:
             allowed = (
                 connection.execute(
                     "SELECT 1 FROM receipts WHERE id = ? AND tracker_id = ?",
@@ -206,18 +233,18 @@ class GroceryHandler(BaseHTTPRequestHandler):
         ).fetchone()
         return (bool(row["enabled"]), bool(row["preview"])) if row else (False, True)
 
-    def review_with_ai(self, path: str, payload: dict[str, Any]) -> None:
+    def review_with_ai(self, receipt_id: str, payload: dict[str, Any]) -> None:
         """Preview or run an evidence-linked check of an authorized receipt.
 
         Parameters
         ----------
-        path : str
-            Receipt AI review endpoint path.
+        receipt_id : str
+            Target receipt.
         payload : dict[str, Any]
             Preview fingerprint supplied after user approval, if required.
         """
         with closing(store.connect(DATA_DIR)) as connection:
-            tracker_id = self.tracker_access(connection, path)
+            tracker_id = self.tracker_access(connection, "", receipt_id)
             if tracker_id is None:
                 return
             enabled, preview = self.ai_preferences(connection, tracker_id)
@@ -225,7 +252,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
             if not enabled or configured is None:
                 self.send_json(HTTPStatus.OK, {"status": "skipped"})
                 return
-            receipt = store.get_receipt(connection, path.split("/")[3])
+            receipt = store.get_receipt(connection, receipt_id)
             categories = store.list_categories(connection, tracker_id)
         if receipt is None:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
@@ -546,14 +573,19 @@ class GroceryHandler(BaseHTTPRequestHandler):
         None
             Response is written to the client.
         """
-        path = urlparse(self.path).path
+        path = urlsplit(self.path).path
         if path == "/api/trackers" or path.startswith("/api/trackers/"):
             with closing(store.connect(DATA_DIR)) as connection:
                 self.manage_trackers(connection, path, {})
             return
+        route = self.receipt_route(path)
+        if path.startswith("/api/receipts/") and route is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        receipt_id = route[0] if route else None
         if path.startswith(("/api/", "/images/")):
             with closing(store.connect(DATA_DIR)) as connection:
-                tracker_id = self.tracker_access(connection, path)
+                tracker_id = self.tracker_access(connection, path, receipt_id)
                 if tracker_id is None:
                     return
                 collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
@@ -570,8 +602,8 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK, collections[path](connection, tracker_id)
                     )
                     return
-                if path.startswith("/api/receipts/"):
-                    receipt = store.get_receipt(connection, path.split("/")[3])
+                if receipt_id is not None:
+                    receipt = store.get_receipt(connection, receipt_id)
                     if receipt is not None:
                         receipt["duplicate_matches"] = store.duplicate_receipts(
                             connection, receipt
@@ -633,9 +665,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
         """
         try:
             payload = self.read_json()
-            path = urlparse(self.path).path
-            if path.startswith("/api/receipts/") and path.endswith("/ai-review"):
-                self.review_with_ai(path, payload)
+            path = urlsplit(self.path).path
+            route = self.receipt_route(path)
+            if path.startswith("/api/receipts/") and route is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            receipt_id, action = route or ("", "")
+            if action == "ai-review":
+                self.review_with_ai(receipt_id, payload)
                 return
             if path == "/api/insights/merge-suggestions":
                 self.suggest_merges_with_ai(path, payload)
@@ -644,7 +681,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 if path == "/api/trackers" or path.startswith("/api/trackers/"):
                     self.manage_trackers(connection, path, payload)
                     return
-                tracker_id = self.tracker_access(connection, path)
+                tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
                     return
             if path == "/api/receipts":
@@ -699,8 +736,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     rule_id = store.create_rule(connection, payload, tracker_id)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
                 return
-            if path.startswith("/api/receipts/") and path.endswith("/keep-duplicate"):
-                receipt_id = path.split("/")[3]
+            if action == "keep-duplicate":
                 other = payload.get("receipt_id")
                 if not isinstance(other, str):
                     raise TypeError("Choose a receipt to compare")
@@ -716,12 +752,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     else {"error": "Receipt pair unavailable"},
                 )
                 return
-            if path.startswith("/api/receipts/") and path.endswith("/restore"):
-                receipt_id = path.removeprefix("/api/receipts/").removesuffix(
-                    "/restore"
-                )
+            if action == "restore":
                 with closing(store.connect(DATA_DIR)) as connection, connection:
-                    restored = store.set_receipt_trashed(connection, receipt_id, False)
+                    restored = store.set_receipt_trashed(
+                        connection, receipt_id, False, tracker_id=tracker_id
+                    )
                 self.send_json(
                     HTTPStatus.OK if restored else HTTPStatus.NOT_FOUND,
                     {"status": "restored"}
@@ -729,10 +764,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     else {"error": "Receipt not found"},
                 )
                 return
-            if path.startswith("/api/receipts/") and path.endswith("/catalog"):
-                receipt_id = path.removeprefix("/api/receipts/").removesuffix(
-                    "/catalog"
-                )
+            if action == "catalog":
                 with closing(store.connect(DATA_DIR)) as connection, connection:
                     receipt = store.get_receipt(connection, receipt_id)
                 if receipt is None:
@@ -776,16 +808,16 @@ class GroceryHandler(BaseHTTPRequestHandler):
         None
             Response is written to the client.
         """
-        path = urlparse(self.path).path
-        if path not in {"/api/insights/items", "/api/rules"} and not path.startswith(
-            "/api/receipts/"
-        ):
+        path = urlsplit(self.path).path
+        route = self.receipt_route(path)
+        if path not in {"/api/insights/items", "/api/rules"} and route is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
+        receipt_id, action = route or ("", "")
         try:
             payload = self.read_json()
             with closing(store.connect(DATA_DIR)) as connection:
-                tracker_id = self.tracker_access(connection, path)
+                tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
                     return
                 if path == "/api/rules":
@@ -802,24 +834,28 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     store.update_insight_items(connection, tracker_id, payload)
                     self.send_json(HTTPStatus.OK, {"status": "updated"})
                     return
-            if path.endswith("/draft"):
-                receipt_id = path.removeprefix("/api/receipts/").removesuffix("/draft")
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    saved = store.save_review_draft(connection, receipt_id, payload)
-                self.send_json(
-                    HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
-                    {"status": "saved"}
-                    if saved
-                    else {"error": "Receipt is unavailable for draft review"},
+                if action == "draft":
+                    saved = store.save_review_draft(
+                        connection, receipt_id, payload, tracker_id=tracker_id
+                    )
+                    self.send_json(
+                        HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
+                        {"status": "saved"}
+                        if saved
+                        else {"error": "Receipt is unavailable for draft review"},
+                    )
+                    return
+                if type(payload.get("revision")) is not int or payload["revision"] < 0:
+                    raise ValueError("Reload the receipt before saving.")
+                saved = store.save_review(
+                    connection, receipt_id, payload, tracker_id=tracker_id
                 )
-                return
-            receipt_id = path.rsplit("/", 1)[-1]
-            with closing(store.connect(DATA_DIR)) as connection, connection:
-                saved = store.save_review(connection, receipt_id, payload)
             self.send_json(
                 HTTPStatus.OK if saved else HTTPStatus.NOT_FOUND,
                 {"status": "confirmed"} if saved else {"error": "Receipt not found"},
             )
+        except store.ReviewConflict as error:
+            self.send_json(HTTPStatus.CONFLICT, {"error": str(error)})
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
             self.send_json(
                 HTTPStatus.BAD_REQUEST,
@@ -838,15 +874,19 @@ class GroceryHandler(BaseHTTPRequestHandler):
         None
             Response is written to the client.
         """
-        path = urlparse(self.path).path
-        if not path.startswith("/api/receipts/") or path.count("/") != 3:
+        path = urlsplit(self.path).path
+        route = self.receipt_route(path)
+        if route is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        receipt_id = path.rsplit("/", 1)[-1]
+        receipt_id, _ = route
         with closing(store.connect(DATA_DIR)) as connection, connection:
-            if self.tracker_access(connection, path) is None:
+            tracker_id = self.tracker_access(connection, path, receipt_id)
+            if tracker_id is None:
                 return
-            trashed = store.set_receipt_trashed(connection, receipt_id, True)
+            trashed = store.set_receipt_trashed(
+                connection, receipt_id, True, tracker_id=tracker_id
+            )
         self.send_json(
             HTTPStatus.OK if trashed else HTTPStatus.NOT_FOUND,
             {"status": "trashed"} if trashed else {"error": "Receipt not found"},

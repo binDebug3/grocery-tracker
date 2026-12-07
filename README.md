@@ -49,7 +49,9 @@ available if the provider is unavailable.
 
 With AI enabled, Insights checks same-unit item pairs after relevant edits
 and when the view opens. The provider sees shortlisted names, units, and
-why each pair was selected. **View possible merges** shows the suggestions.
+why each pair was selected. Insights shows when a check is running or finds
+no matches. If the check fails, select **Retry merge check**.
+**View possible merges** shows the suggestions.
 Accept keeps the name shown in the list, chosen by purchase count with an
 alphabetical tiebreaker. Review shows both names and lets you choose which to
 keep. Cancel or Merge returns to the suggestions list. Dismiss hides a
@@ -71,6 +73,10 @@ members and pending invitations, invite people, and remove members or revoke
 invitations. When removing a category, they can move its saved items to **Uncategorized** or keep their existing labels. Restoring the category makes it available for future use. Appearance follows the system
 theme by default, with Light and Dark overrides saved in the current browser.
 The global admin sees all trackers in the switcher.
+
+If someone saves the receipt or edits its items while you have it open,
+your save will be rejected and your edits will stay visible. Reopen the
+receipt to review the latest version before reapplying your edits.
 
 Share the one-time invitation link with the intended recipient. It expires
 after seven days and must be accepted using the matching sign-in email. If
