@@ -1744,7 +1744,6 @@ dialog p {
 #category-settings li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; }
 #archived-category-settings summary { cursor: pointer; }
 #open-merge { margin-left: auto; }
-#merge-message:empty { display: none; }
 
 .coming-up { margin-bottom: 20px; }
 .coming-up-heading, .coming-up-row {
@@ -1943,6 +1942,7 @@ dialog p {
   color: light-dark(#52765a, #a6b8aa);
 }
 
+/* Merge dialogs and pickers */
 #merge-items { width: min(560px, calc(100% - 24px)); }
 #merge-items form { gap: 16px; padding: clamp(16px, 5vw, 28px); }
 .merge-picker label { display: block; margin-bottom: 6px; }
@@ -2081,6 +2081,7 @@ dialog p {
   border: 1px solid light-dark(#c5d1c5, #566b5d);
 }
 
+/* Tracker settings */
 #settings-view:not([hidden]) { display: grid; gap: 16px; max-width: 780px; }
 #settings-view > .surface { min-width: 0; margin: 0; padding: clamp(16px, 3vw, 24px); }
 .settings-fields {
