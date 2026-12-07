@@ -22,6 +22,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 import accounts
+import item_rules
 import receipt_ai
 import store
 
@@ -253,7 +254,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.OK, {"status": "skipped"})
                 return
             receipt = store.get_receipt(connection, receipt_id)
-            categories = store.list_categories(connection, tracker_id)
+            categories = item_rules.list_categories(connection, tracker_id)
         if receipt is None:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
             return
@@ -409,7 +410,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
             return
         if action == "category-counts" and self.command == "GET":
             self.send_json(
-                HTTPStatus.OK, store.category_item_counts(connection, tracker_id)
+                HTTPStatus.OK, item_rules.category_item_counts(connection, tracker_id)
             )
             return
         if action == "access" and self.command == "GET":
@@ -500,7 +501,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
             count = payload.get("expected_count")
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("Enter a valid item count")
-            store.set_category_archived(
+            item_rules.set_category_archived(
                 connection,
                 tracker_id,
                 str(payload.get("name", "")).strip(),
@@ -591,11 +592,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
                     "/api/receipts": store.list_receipts,
                     "/api/insights": store.list_insight_purchases,
-                    "/api/rules": store.list_rules,
-                    "/api/learned-rules": store.list_learned_rules,
-                    "/api/categories": store.list_categories,
-                    "/api/archived-categories": store.list_archived_categories,
-                    "/api/rule-suggestions": store.list_rule_suggestions,
+                    "/api/rules": item_rules.list_rules,
+                    "/api/learned-rules": item_rules.list_learned_rules,
+                    "/api/categories": item_rules.list_categories,
+                    "/api/archived-categories": item_rules.list_archived_categories,
+                    "/api/rule-suggestions": item_rules.list_rule_suggestions,
                 }
                 if path in collections:
                     self.send_json(
@@ -733,7 +734,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/rules":
                 with closing(store.connect(DATA_DIR)) as connection, connection:
-                    rule_id = store.create_rule(connection, payload, tracker_id)
+                    rule_id = item_rules.create_rule(connection, payload, tracker_id)
                 self.send_json(HTTPStatus.CREATED, {"id": rule_id})
                 return
             if action == "keep-duplicate":
@@ -822,7 +823,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     return
                 if path == "/api/rules":
                     with connection:
-                        changed = store.change_rule(connection, tracker_id, payload)
+                        changed = item_rules.change_rule(
+                            connection, tracker_id, payload
+                        )
                     self.send_json(
                         HTTPStatus.OK if changed else HTTPStatus.NOT_FOUND,
                         {"status": "saved"}

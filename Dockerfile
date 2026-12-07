@@ -12,6 +12,9 @@ COPY hosts/vm-docker/services/grocery/app.py /app/app.py
 COPY hosts/vm-docker/services/grocery/accounts.py /app/accounts.py
 COPY hosts/vm-docker/services/grocery/receipt_ai.py /app/receipt_ai.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py
+COPY hosts/vm-docker/services/grocery/schema.py /app/schema.py
+COPY hosts/vm-docker/services/grocery/item_rules.py /app/item_rules.py
+COPY hosts/vm-docker/services/grocery/receipt_suggestions.py /app/receipt_suggestions.py
 COPY hosts/vm-docker/services/grocery/catalog.py /app/catalog.py
 COPY hosts/vm-docker/services/grocery/receipt_workflow.py /app/receipt_workflow.py
 COPY hosts/vm-docker/services/grocery/receipt_parser.py /app/receipt_parser.py
@@ -32,6 +35,9 @@ RUN mkdir /data && chown 10001:10001 /data
 FROM worker-deps AS worker
 COPY hosts/vm-docker/services/grocery/worker.py /app/worker.py
 COPY hosts/vm-docker/services/grocery/store.py /app/store.py
+COPY hosts/vm-docker/services/grocery/schema.py /app/schema.py
+COPY hosts/vm-docker/services/grocery/item_rules.py /app/item_rules.py
+COPY hosts/vm-docker/services/grocery/receipt_suggestions.py /app/receipt_suggestions.py
 COPY hosts/vm-docker/services/grocery/catalog.py /app/catalog.py
 COPY hosts/vm-docker/services/grocery/receipt_workflow.py /app/receipt_workflow.py
 COPY hosts/vm-docker/services/grocery/receipt_parser.py /app/receipt_parser.py
