@@ -66,6 +66,23 @@ from the confirmed review. The running parser lives in `receipt_parser.py`.
 The declarations in `formal_logic/` are a reference and are currently
 outside the runtime path.
 
+## Build container images
+
+Run both builds from the Grocery repository root.
+
+```sh
+docker build --target app -t grocery-tracker:app .
+docker build --target worker -t grocery-tracker:worker .
+```
+
+The worker build downloads the OCR models.
+
+## Self-host
+
+Use Docker Compose with an HTTPS reverse proxy and an OpenID Connect provider.
+The Grocery checkout includes the app, OCR worker, OAuth proxy, and workflow
+services. Follow the [setup and backup commands](COMMANDS.md).
+
 ## Tests
 
 From the repository root, install the test dependencies and run the Python suite.

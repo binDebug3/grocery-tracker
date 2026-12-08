@@ -746,12 +746,17 @@ def test_grocery_proxy_is_the_only_published_service() -> None:
     assert services["grocery"]["networks"] == ["backend"]
     assert config["networks"]["backend"]["internal"] is True
     proxy = services["oauth2-proxy"]
+    assert proxy["build"] == {"context": ".", "dockerfile": "Dockerfile.proxy"}
+    for service in ("grocery", "ocr-worker", "oauth2-proxy"):
+        build = services[service]["build"]
+        assert build["context"] == "."
+        assert (Path(__file__).resolve().parents[1] / build["dockerfile"]).is_file()
     assert proxy["ports"] == [
-        "${GROCERY_BIND_IP:?Set the VM 101 LAN address}:${GROCERY_PORT:-8877}:4180"
+        "${GROCERY_BIND_IP:?Set the proxy listener address}:${GROCERY_PORT:-8877}:4180"
     ]
     assert proxy["environment"]["OAUTH2_PROXY_PROVIDER"] == "oidc"
     assert proxy["environment"]["OAUTH2_PROXY_REDIRECT_URL"] == (
-        "${GROCERY_OIDC_REDIRECT_URL:-https://grocery.stewfam.net/oauth2/callback}"
+        "${GROCERY_OIDC_REDIRECT_URL:?Set the HTTPS OIDC callback URL}"
     )
     assert proxy["environment"]["OAUTH2_PROXY_EMAIL_DOMAINS"] == (
         "${GROCERY_OIDC_EMAIL_DOMAINS:-*}"

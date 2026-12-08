@@ -12,7 +12,7 @@ build a spending history together.
 
 ## Try it locally
 
-From this directory, run `python app.py` with Python 3.10 or newer and open
+From this directory, run `python app.py` with Python 3.13 and open
 `http://127.0.0.1:8765`. The loopback preview supports photo uploads and
 manual review. Set `GROCERY_DATA_DIR` to choose where SQLite and photos are
 stored. Use the container setup for network access and automatic parsing.
@@ -23,7 +23,7 @@ Run the included Docker Compose stack with an HTTPS reverse proxy and an
 OpenID Connect provider. Register the callback for your hostname and
 populate the environment template. Restrict the published proxy port to
 your reverse proxy. [Environment template](.env.example)
-[OIDC configuration](COMMANDS.md#use-a-different-oidc-issuer-on-a-fresh-installation)
+[OIDC configuration](COMMANDS.md#configure-oidc-for-a-fresh-installation)
 
 The stack includes OAuth2 Proxy, a RapidOCR worker, Temporal, and PostgreSQL
 for workflow history. Preserve the receipt data volume, including photos

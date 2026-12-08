@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!requirements-ocr.txt
+!/*.py
+!static/
+!static/**

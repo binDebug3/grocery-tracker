@@ -1,31 +1,29 @@
 # Grocery Tracker container commands
 
-Run startup commands from the repository root on VM 101. Verify that
-Authentik allows the intended users and that only the private Caddy
-upstream can reach Grocery's published proxy port. Keep the receipt and
-Temporal volumes and protected local `.env` across updates.
+Run these commands from the Grocery repository root.
 
 ## Start and verify
 
-1. For a fresh install, run `bash hosts/vm-docker/scripts/onboarding/onboard.sh`
-   with service `grocery`, title `Grocery Tracker`, and slug `grocery-tracker`.
-   Keep the generated `.env` mode 0600 and set `GROCERY_TEMPORAL_DB_PASSWORD`.
-2. Preview startup with `stewfam start grocery --dry-run`. Start with
-   `stewfam start grocery`. The base Compose command is:
+1. Follow [OIDC setup](#configure-oidc-for-a-fresh-installation) and fill in
+   the application's settings.
 
    ```sh
-   sudo docker compose --env-file hosts/vm-docker/services/grocery/.env -f hosts/vm-docker/services/grocery/compose.yml up -d --build
+   cp -n .env.example .env
+   chmod 600 .env
    ```
 
-   For installations using AI egress, see the [AI overlay setup](#configure-optional-ai-receipt-checks)
-   before invoking Compose directly.
+2. Validate the configuration and launch the stack.
+
+   ```sh
+   docker compose config -q
+   docker compose up -d --build
+   docker compose ps
+   ```
+
 3. Check that the app, OCR worker, Temporal, PostgreSQL, and proxy reach
-   `healthy`. The OCR worker check requires Temporal to have seen that
-   container poll the receipt queue in the last three minutes. An unsigned
-   request to the private URL should redirect to sign-in. In a
-   test tracker, upload a fixture and confirm it reaches OCR review. Check
-   that draft edits survive reopening and that confirmation appears in
-   Insights.
+   `healthy`. Open the HTTPS URL and sign in as the configured admin.
+   Upload a test receipt and confirm it reaches OCR review. Check that an
+   unassigned account cannot access that receipt or its photo.
 
 ## Backup and rollback
 
@@ -34,12 +32,10 @@ Archive the `grocery_data` volume and dump both Temporal databases
 set. Preserve the protected `.env` separately. Use Compose `down` without
 volume removal when stopping the stack. Before reverting across a schema
 change, check compatibility and preserve a snapshot of any new writes.
-The [shared-tracker migration journal](../../../../docs/journal/2026-11-21-grocery-shared-trackers.md)
-records the legacy cutover.
 
 ## Refresh the product catalog
 
-Run `.venv/bin/python scripts/import_grocery_catalog.py --help` from the
+Run `python import_grocery_catalog.py --help` from the
 repository root for the importer inputs. Pass the Grocery data volume as
 `--data-dir` and an Open Food Facts CSV archive, USDA Branded CSV ZIP, or both.
 Store the archives outside Git and back up the data volume first. The
@@ -68,7 +64,7 @@ unassigned identity cannot open a protected receipt or its photo. To roll
 back a new sign-in choice, remove it from the authentication flow and
 recheck the original method.
 
-### Use a different OIDC issuer on a fresh installation
+### Configure OIDC for a fresh installation
 
 1. Register a confidential Authorization Code client with PKCE S256 at the
    [OIDC provider](https://oauth2-proxy.github.io/oauth2-proxy/configuration/providers/openid_connect/).
@@ -79,17 +75,14 @@ recheck the original method.
    `GROCERY_OIDC_REDIRECT_URL` to the registered callback, and set the client
    credentials and cookie secret in the deployment’s protected `.env`.
    Set `GROCERY_ADMIN_SUBJECT` to the intended admin’s subject for that client.
-3. Set `GROCERY_BIND_IP` to the Docker host address used by the reverse
-   proxy. `GROCERY_CADDY_IP` is the address of that trusted TLS reverse proxy.
+3. Keep `GROCERY_BIND_IP=127.0.0.1` when the HTTPS reverse proxy runs on the
+   Docker host and can reach the loopback listener. For a remote proxy, set
+   the specific Docker host address it reaches. Set `GROCERY_CADDY_IP` to
+   the trusted proxy's source address as seen by OAuth2 Proxy.
    Restrict access to the published port to that proxy. Configure the
    identity provider’s application access policy. If appropriate, set
    `GROCERY_OIDC_EMAIL_DOMAINS` to a comma-separated allowlist.
    [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/#environment-variables)
-4. From the service directory, validate with
-   `sudo docker compose -f compose.yml config -q`. After authorized startup,
-   check that an unsigned request redirects to the expected issuer and that
-   the intended admin can see the first tracker. Confirm an authorized member
-   can open an invited tracker and an unassigned account cannot read its data.
 
 ## Configure optional AI receipt checks
 
@@ -111,17 +104,14 @@ provider default when the setting is blank.
 
 The main Compose file uses an internal app network. For an approved
 deployment that needs to reach a provider outside that network, opt in once
-on the VM from the Grocery service directory:
+from the Grocery repository root:
 
 ```sh
 ln -s compose.ai.yml compose.override.yml
 ```
 
-`stewfam start grocery` now includes the AI overlay for validation and
-startup on that checkout. Check the selected files with
-`stewfam start grocery --dry-run`. If you invoke Compose directly with
-explicit `-f` arguments, include both files. The bridge only attaches to
-the Grocery web app.
+Docker Compose loads the override automatically. With explicit `-f`
+arguments, include both files. The extra network attaches to the Grocery web app.
 
 After deploying the approved Git revision, test with a receipt fixture that
 has a missing purchase date or a totals mismatch. Cancel the preview once
