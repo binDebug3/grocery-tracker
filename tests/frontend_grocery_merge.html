@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Grocery merge browser regression</title>
+<h1>Grocery merge browser regression</h1>
+<pre id="result" role="status">Running…</pre>
+<iframe title="Grocery Tracker fixture" width="960" height="520"></iframe>
+<script type="module">
+  // Serve the repository root on loopback and open this page in a browser.
+  const staticPath = '/static';
+  const frame = document.querySelector('iframe');
+  if (new URLSearchParams(location.search).has('mobile')) frame.width = 390;
+  const result = document.querySelector('#result');
+  let finishCheck;
+  let savedDraft = null;
+  let confirmation = null;
+  let mergeUpdate = null;
+  const purchases = [{
+    id: 'purchase', merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 500,
+    items: ['Apple', 'Apples'].map((name, index) => ({
+      id: `apple-${index}`, name, category: 'Fruit', price_cents: 250,
+      quantity: '1', unit: 'each', comparison_quantity: 1, comparison_unit: 'each',
+    })),
+  }];
+  const receipt = {
+    id: 'fixture-receipt', merchant: 'Fixture Market', uploaded_at: '2026-12-06',
+    purchased_at: '2026-12-06', status: 'needs_review', revision: 0,
+    receipt_image: 'tests/fixtures/receipt-preview.png', items: [], catalog_status: 'complete',
+    suggestions: {merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 250,
+      items: [{name: 'Apple', raw_name: 'APPLE', category: 'Fruit', quantity: '1', unit: 'each', price_cents: 250}]},
+  };
+  window.groceryFixtureFetch = async (path, options) => {
+    const endpoint = new URL(path, location.origin).pathname;
+    if (endpoint === '/api/insights/merge-suggestions' && options.method === 'POST') {
+      return new Promise(resolve => { finishCheck = resolve; });
+    }
+    if (endpoint === '/api/insights/items' && options.method === 'PUT') {
+      mergeUpdate = JSON.parse(options.body);
+      return Response.json({status: 'updated'});
+    }
+    if (endpoint === '/api/trackers') {
+      return Response.json({user_id: 'fixture', trackers: [{id: 'fixture', name: 'Fixture'}]});
+    }
+    if (endpoint === '/api/receipts') return Response.json([receipt]);
+    if (endpoint === '/api/receipts/fixture-receipt/draft') {
+      savedDraft = {payload: JSON.parse(options.body), updated_at: new Date().toISOString()};
+      return Response.json({status: 'saved'});
+    }
+    if (endpoint === '/api/receipts/fixture-receipt/ai-review') return Response.json({status: 'skipped'});
+    if (endpoint === '/api/receipts/fixture-receipt') {
+      if (options.method === 'PUT') {
+        confirmation = JSON.parse(options.body);
+        savedDraft = null;
+        receipt.status = 'confirmed';
+        return Response.json({status: 'confirmed'});
+      }
+      return Response.json({...receipt, draft: savedDraft});
+    }
+    if (endpoint === '/api/categories') return Response.json(['Fruit', 'Uncategorized']);
+    if (endpoint === '/api/insights') return Response.json(purchases);
+    if (endpoint === '/api/archived-categories') return Response.json([]);
+    throw new Error(`Unexpected fixture request: ${path}`);
+  };
+
+  async function waitFor(condition, description) {
+    // Allow the app to finish its scheduled refresh and update the DOM.
+    const deadline = performance.now() + 5000;
+    while (!condition()) {
+      if (performance.now() >= deadline) throw new Error(description);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+
+  try {
+    const source = await fetch(`${staticPath}/index.html`).then(response => response.text());
+    frame.srcdoc = source
+      .replace('href="/style.css"', `href="${staticPath}/style.css"`)
+      .replace('src="/app.js"', `src="${staticPath}/app.js"`)
+      .replace('<head>', '<head><script>window.fetch = parent.groceryFixtureFetch;<\/script>');
+    const element = selector => frame.contentDocument.querySelector(selector);
+    await waitFor(() => element('#tracker-select')?.value === 'fixture', 'Tracker did not load');
+
+    const status = element('#merge-check-status');
+    const button = element('#open-merge-suggestions');
+    element('[data-view="insights"]').click();
+    await waitFor(() => status.textContent === 'Checking for possible merges…' && button.hidden,
+      'The in-progress check was not visible');
+    await waitFor(() => finishCheck, 'The merge check did not reach the API');
+    finishCheck(Response.json({status: 'unavailable'}));
+    finishCheck = undefined;
+
+    await waitFor(() => status.textContent === 'Could not check for possible merges.' &&
+      !button.hidden && button.textContent === 'Retry merge check', 'The failed check could not be retried');
+    button.click();
+    await waitFor(() => status.textContent === 'Checking for possible merges…' && button.hidden,
+      'Retry did not return to the checking state');
+    await waitFor(() => finishCheck, 'Retry did not reach the API');
+    finishCheck(Response.json({status: 'checked', revision: 'fixture', suggestions: []}));
+    await waitFor(() => status.textContent === 'No possible merges found.' && button.hidden,
+      'The successful empty result was not visible');
+
+    finishCheck = undefined;
+    element('[data-view="home"]').click();
+    element('[data-view="insights"]').click();
+    await waitFor(() => finishCheck, 'Reopening Insights did not check for merges');
+    finishCheck(Response.json({
+      status: 'checked', revision: 'fixture-pair',
+      suggestions: [{items: ['Apple', 'Apples'], unit: 'each', reason: 'Same product'}],
+    }));
+    await waitFor(() => !button.hidden && button.textContent === 'View possible merges (1)',
+      'A valid merge suggestion did not appear');
+    button.click();
+    const mergeList = element('#merge-suggestions');
+    const mergeDialog = element('#merge-items');
+    const action = text => [...mergeList.querySelectorAll('#merge-suggestion-list button')]
+      .find(control => control.textContent === text);
+    action('Review').click();
+    if (!mergeList.open || !mergeDialog.open || !element('#merge-pair-summary').textContent.includes('Apples')) {
+      throw new Error('Review did not show the suggested pair over the list');
+    }
+    element('#cancel-merge').click();
+    if (mergeDialog.open || !mergeList.open) throw new Error('Cancel did not return to the merge list');
+    action('Accept').click();
+    await waitFor(() => mergeUpdate?.value === 'Apple' && mergeUpdate.item_ids.length === 2,
+      'Accept did not save the requested merge');
+    element('#close-merge-suggestions').click();
+    element('[data-view="receipts"]').click();
+    await waitFor(() => element('#receipt-list .receipt-row'), 'Receipt did not load');
+    element('#receipt-list .receipt-row').click();
+    const itemName = () => element('#item-list .item-name input');
+    await waitFor(() => itemName()?.value === 'Apple' && !element('#review-view').hidden,
+      'Parsed receipt did not open');
+    const imageLoaded = selector => {
+      const image = element(selector);
+      return image?.complete && image.naturalWidth > 0;
+    };
+    await waitFor(() => imageLoaded('#receipt-image'), 'Receipt preview did not load');
+    element('#receipt-image-button').click();
+    await waitFor(() => element('#image-dialog').open && imageLoaded('#expanded-image'),
+      'Enlarged receipt image did not load');
+    element('#close-image').click();
+    itemName().value = 'Honeycrisp apple';
+    itemName().dispatchEvent(new Event('input', {bubbles: true}));
+    element('#save-draft').click();
+    await waitFor(() => savedDraft?.payload.items[0]?.name === 'Honeycrisp apple', 'Draft was not saved');
+    element('[data-view="receipts"]').click();
+    await waitFor(() => !element('#receipts-view').hidden, 'Receipt list did not reopen');
+    element('#receipt-list .receipt-row').click();
+    await waitFor(() => element('#draft-status').textContent === 'Draft restored' && !element('#review-view').hidden,
+      'Draft did not restore');
+    if (itemName().value !== 'Honeycrisp apple') throw new Error('Restored name did not match the draft');
+    element('#review-form [type="submit"]').click();
+    await waitFor(() => confirmation?.items[0]?.name === 'Honeycrisp apple' && !element('#home-view').hidden,
+      'Receipt did not confirm with the restored draft');
+    result.textContent = 'PASS: merge retry, review, cancel, and accept; receipt preview, enlargement, draft restore, and confirmation';
+  } catch (error) {
+    result.textContent = `FAIL: ${error.message}`;
+  }
+</script>

@@ -52,10 +52,11 @@ def queue_receipt(receipt_id: str) -> None:
         None
             The workflow is started asynchronously.
         """
-        from receipt_workflow import ReceiptWorkflow
         from temporalio.client import Client
         from temporalio.common import WorkflowIDConflictPolicy
         from temporalio.exceptions import TemporalError
+
+        from receipt_workflow import ReceiptWorkflow
 
         try:
             client = await Client.connect(address)
@@ -88,10 +89,11 @@ def queue_catalog(receipt_id: str, retry: bool = False) -> None:
 
     async def start() -> None:
         """Submit one idempotent catalog workflow."""
-        from receipt_workflow import CatalogWorkflow
         from temporalio.client import Client
         from temporalio.common import WorkflowIDConflictPolicy
         from temporalio.exceptions import TemporalError
+
+        from receipt_workflow import CatalogWorkflow
 
         try:
             client = await Client.connect(address)

@@ -66,6 +66,17 @@ from the confirmed review. The running parser lives in `receipt_parser.py`.
 The declarations in `formal_logic/` are a reference and are currently
 outside the runtime path.
 
-Grocery's [API tests](../../../../test/test_grocery.py) and
-[browser fixture](../../../../test/frontend_grocery_merge.html) live under
-`test/` at the repository root.
+## Tests
+
+From the repository root, install the test dependencies and run the Python suite.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Run the offline forecast regression with
+`node tests/frontend_grocery_forecast.cjs`. For the merge workflow, start
+`python -m http.server --bind 127.0.0.1 8000` from the repository root and open
+`http://127.0.0.1:8000/tests/frontend_grocery_merge.html`. Add `?mobile` to
+test the narrow layout.

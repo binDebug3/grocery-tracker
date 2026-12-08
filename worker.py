@@ -10,10 +10,6 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-import catalog
-import ocr
-import store
-from receipt_workflow import CatalogWorkflow, ReceiptWorkflow
 from temporalio import activity
 from temporalio.api.enums.v1 import TaskQueueType
 from temporalio.api.taskqueue.v1 import TaskQueue
@@ -22,6 +18,11 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
 from temporalio.worker import Worker
+
+import catalog
+import ocr
+import store
+from receipt_workflow import CatalogWorkflow, ReceiptWorkflow
 
 DATA_DIR = Path(
     os.environ.get("GROCERY_DATA_DIR", Path(__file__).resolve().parent / "data")
