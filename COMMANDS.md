@@ -19,8 +19,10 @@ Temporal volumes and protected local `.env` across updates.
 
    For installations using AI egress, see the [AI overlay setup](#configure-optional-ai-receipt-checks)
    before invoking Compose directly.
-3. Check that the app, OCR worker, Temporal, PostgreSQL, and proxy are running.
-   An unsigned request to the private URL should redirect to sign-in. In a
+3. Check that the app, OCR worker, Temporal, PostgreSQL, and proxy reach
+   `healthy`. The OCR worker check requires Temporal to have seen that
+   container poll the receipt queue in the last three minutes. An unsigned
+   request to the private URL should redirect to sign-in. In a
    test tracker, upload a fixture and confirm it reaches OCR review. Check
    that draft edits survive reopening and that confirmation appears in
    Insights.

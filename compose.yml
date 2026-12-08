@@ -36,6 +36,21 @@ services:
       dockerfile: hosts/vm-docker/services/grocery/Dockerfile
       target: worker
     restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import asyncio
+          from worker import is_polling
+
+          if not asyncio.run(is_polling()):
+              raise SystemExit("Temporal has not seen this worker poll recently")
+      start_period: 60s
+      interval: 30s
+      timeout: 5s
+      retries: 3
     init: true
     read_only: true
     user: "10001:10001"
@@ -89,7 +104,16 @@ services:
     networks: [backend]
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+    build:
+      context: ../../docker-healthcheck
+      args:
+        BASE_IMAGE: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck-busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
+      start_period: 30s
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     depends_on:
       grocery:

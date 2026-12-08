@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -13,6 +15,9 @@ import ocr
 import store
 from receipt_workflow import CatalogWorkflow, ReceiptWorkflow
 from temporalio import activity
+from temporalio.api.enums.v1 import TaskQueueType
+from temporalio.api.taskqueue.v1 import TaskQueue
+from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
@@ -22,6 +27,34 @@ DATA_DIR = Path(
     os.environ.get("GROCERY_DATA_DIR", Path(__file__).resolve().parent / "data")
 )
 LOGGER = logging.getLogger(__name__)
+TEMPORAL_ADDRESS = os.environ.get("GROCERY_TEMPORAL_ADDRESS", "127.0.0.1:7233")
+TASK_QUEUE = "grocery-receipts"
+
+
+async def is_polling() -> bool:
+    """Check whether Temporal recently saw this container poll for workflows.
+
+    Returns
+    -------
+    bool
+        Whether this container polled the receipt queue in the last three minutes.
+    """
+    client = await Client.connect(TEMPORAL_ADDRESS)
+    response = await client.workflow_service.describe_task_queue(
+        DescribeTaskQueueRequest(
+            namespace=client.namespace,
+            task_queue=TaskQueue(name=TASK_QUEUE),
+            task_queue_type=TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW,
+        )
+    )
+    # The SDK identifies workers with a PID followed by the container hostname.
+    hostname = socket.gethostname()
+    cutoff = time.time() - 180
+    return any(
+        poller.identity.partition("@")[2] == hostname
+        and poller.last_access_time.seconds >= cutoff
+        for poller in response.pollers
+    )
 
 
 @activity.defn
@@ -139,7 +172,7 @@ async def reconcile_uploads(client: Client) -> None:
                     ReceiptWorkflow.run,
                     receipt_id,
                     id=f"grocery-receipt-{receipt_id}",
-                    task_queue="grocery-receipts",
+                    task_queue=TASK_QUEUE,
                     id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                 )
             except (OSError, TemporalError) as error:
@@ -156,11 +189,10 @@ async def serve() -> None:
     None
         The worker runs until stopped.
     """
-    address = os.environ.get("GROCERY_TEMPORAL_ADDRESS", "127.0.0.1:7233")
-    client = await Client.connect(address)
+    client = await Client.connect(TEMPORAL_ADDRESS)
     worker = Worker(
         client,
-        task_queue="grocery-receipts",
+        task_queue=TASK_QUEUE,
         workflows=[ReceiptWorkflow, CatalogWorkflow],
         activities=[
             prepare_receipt,
