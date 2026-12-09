@@ -144,14 +144,6 @@ docker build --target worker -t grocery-tracker:worker .
 
 The worker build downloads the OCR models.
 
-## Publishing to-do list
-
-- [ ] Set up a CI/CD pipeline.
-- [ ] Automate building the Docker images for releases.
-- [ ] Publish versioned Docker images that self-hosters can pull.
-- [ ] Set up a Python package for distribution on PyPI.
-- [ ] Make the GitHub repository public.
-
 ## Tests
 
 From the repository root, install the test dependencies and run the Python suite.
