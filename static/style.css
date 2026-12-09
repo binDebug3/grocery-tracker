@@ -2048,6 +2048,58 @@ dialog p {
 #home-upload .selected-photo:only-child .selected-photo-remove-text { display: inline; }
 #home-upload .selected-photo:only-child .selected-photo-remove-icon { display: none; }
 
+@media (min-width: 851px) {
+  #home-upload {
+    padding: 14px 16px;
+    border-color: light-dark(#d9ded8, #454945);
+  }
+  #home-upload form { gap: 7px; }
+  #home-upload .photo-actions { gap: 4px 10px; }
+  #home-upload .photo-actions > .receipt-source-primary {
+    min-height: 42px;
+    padding-inline: 14px;
+  }
+  #home-upload .receipt-entry-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+  #home-upload :is(
+    .photo-actions > button:not(.receipt-source-primary),
+    form:has(> button[type="submit"]:not([hidden])) .photo-actions > button,
+    #groceries-picker > summary,
+    #add-manual-receipt
+  ) {
+    min-height: 36px;
+    padding: 4px 2px;
+    border: 0;
+    background: transparent;
+    color: light-dark(#42574a, #c4cec7);
+    font-size: 13px;
+  }
+  #home-upload #groceries-picker > summary::before { margin-inline: 2px; }
+  #home-upload #groceries-picker[open] { flex-basis: 100%; }
+  #home-upload #upload-form > button[type="submit"] {
+    justify-self: end;
+    min-height: 42px;
+    padding-inline: 14px;
+  }
+}
+
+@media (min-width: 851px) and (hover: hover) {
+  #home-upload :is(
+    .photo-actions > button:not(.receipt-source-primary),
+    form:has(> button[type="submit"]:not([hidden])) .photo-actions > button,
+    #groceries-picker > summary,
+    #add-manual-receipt
+  ):hover {
+    background: transparent;
+    color: var(--page-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
 @media (max-width: 850px) {
   #home-upload { max-inline-size: none; }
   #home-upload form { gap: 8px; }
