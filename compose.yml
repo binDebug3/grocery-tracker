@@ -43,7 +43,7 @@ services:
         - -c
         - |
           import asyncio
-          from worker import is_polling
+          from grocery_tracker.worker import is_polling
 
           if not asyncio.run(is_polling()):
               raise SystemExit("Temporal has not seen this worker poll recently")
