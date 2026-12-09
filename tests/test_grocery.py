@@ -1332,6 +1332,7 @@ def test_tracker_invites_and_route_isolation(
     assert json.loads(
         request("guest", "POST", ai_merge, {"known": reviewed["revision"]})[1]
     ) == {"status": "unchanged"}
+    assert json.loads(request("admin", "POST", ai_merge, {})[1]) == reviewed
     mock_chat.assert_called_once()
     saved_names = {
         item["name"]
@@ -1339,6 +1340,29 @@ def test_tracker_invites_and_route_isolation(
         for item in entry["items"]
     }
     assert saved_names == {"Honeycrisp apple", "Honeycrisp apples"}
+    with store.connect(tmp_path) as connection:
+        connection.execute(
+            "UPDATE items SET price_cents = 225 WHERE name = 'Honeycrisp apple'"
+        )
+    assert json.loads(request("guest", "POST", ai_merge, {})[1]) == reviewed
+    mock_chat.assert_called_once()
+    with store.connect(tmp_path) as connection:
+        connection.execute(
+            "UPDATE items SET name = 'Honeycrisp apples bag' "
+            "WHERE name = 'Honeycrisp apple'"
+        )
+    changed = json.loads(request("guest", "POST", ai_merge, {})[1])
+    assert changed["status"] == "preview"
+    assert changed["approval"] != reviewed["revision"]
+    mock_chat.assert_called_once()
+    mock_chat.return_value = '{"suggestions": []}'
+    new_result = json.loads(
+        request("guest", "POST", ai_merge, {"approval": changed["approval"]})[1]
+    )
+    assert new_result["status"] == "checked"
+    assert new_result["suggestions"] == []
+    assert json.loads(request("admin", "POST", ai_merge, {})[1]) == new_result
+    assert mock_chat.call_count == 2
     upload_path = "/api/receipts?tracker=legacy"
     image = base64.b64encode(b"\xff\xd8\xfffixture").decode()
     queue = Mock()

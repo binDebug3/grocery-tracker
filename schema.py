@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:
@@ -129,6 +129,11 @@ def initialize_schema(
             tracker_id TEXT PRIMARY KEY REFERENCES trackers(id) ON DELETE CASCADE,
             enabled INTEGER NOT NULL DEFAULT 0,
             preview INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS tracker_merge_checks (
+            tracker_id TEXT PRIMARY KEY REFERENCES trackers(id) ON DELETE CASCADE,
+            revision TEXT NOT NULL,
+            suggestions_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS restored_categories (
             tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,

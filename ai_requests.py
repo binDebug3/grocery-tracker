@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from http import HTTPStatus
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 
@@ -16,6 +18,10 @@ import store
 
 if TYPE_CHECKING:
     from app import GroceryHandler
+
+# Serialize overlapping checks without holding a SQLite write transaction
+# during the provider call. The HTTP service runs in a single process.
+MERGE_CHECK_LOCKS = tuple(Lock() for _ in range(64))
 
 
 def ai_preferences(
@@ -102,21 +108,24 @@ def suggest_merges_with_ai(
         tracker_id = handler.tracker_access(connection, path)
         if tracker_id is None:
             return
-        enabled, preview = ai_preferences(connection, tracker_id)
-        configured = receipt_ai.provider()
-        if not enabled or configured is None:
-            handler.send_json(HTTPStatus.OK, {"status": "skipped"})
-            return
-        purchases = store.list_insight_purchases(connection, tracker_id)
-    url, model = configured
-    send_ai_suggestions(
-        handler,
-        url,
-        payload,
-        preview,
-        receipt_ai.prepare_merges(purchases, model),
-        receipt_ai.read_merge_suggestions,
-    )
+        lock = MERGE_CHECK_LOCKS[hash(tracker_id) % len(MERGE_CHECK_LOCKS)]
+        with lock:
+            enabled, preview = ai_preferences(connection, tracker_id)
+            configured = receipt_ai.provider()
+            if not enabled or configured is None:
+                handler.send_json(HTTPStatus.OK, {"status": "skipped"})
+                return
+            url, model = configured
+            purchases = store.list_insight_purchases(connection, tracker_id)
+            send_ai_suggestions(
+                handler,
+                url,
+                payload,
+                preview,
+                receipt_ai.prepare_merges(purchases, model),
+                receipt_ai.read_merge_suggestions,
+                merge_cache=(connection, tracker_id),
+            )
 
 
 def send_ai_suggestions(
@@ -126,6 +135,8 @@ def send_ai_suggestions(
     preview: bool,
     check: dict[str, Any] | None,
     read_result: Callable[[str, dict[str, Any]], list[dict[str, Any]]],
+    *,
+    merge_cache: tuple[sqlite3.Connection, str] | None = None,
 ) -> None:
     """Apply preview and result validation to one provider request.
 
@@ -143,6 +154,8 @@ def send_ai_suggestions(
         Prepared provider body and trusted local context.
     read_result : callable
         Validator for the task-specific response.
+    merge_cache : tuple[sqlite3.Connection, str] or None
+        Open database and authorized tracker for reusable merge results.
     """
     if check is None:
         handler.send_json(HTTPStatus.OK, {"status": "skipped"})
@@ -153,6 +166,23 @@ def send_ai_suggestions(
     if payload.get("known") == fingerprint:
         handler.send_json(HTTPStatus.OK, {"status": "unchanged"})
         return
+    if merge_cache is not None:
+        connection, tracker_id = merge_cache
+        cached = connection.execute(
+            "SELECT suggestions_json FROM tracker_merge_checks "
+            "WHERE tracker_id = ? AND revision = ?",
+            (tracker_id, fingerprint),
+        ).fetchone()
+        if cached is not None:
+            handler.send_json(
+                HTTPStatus.OK,
+                {
+                    "status": "checked",
+                    "revision": fingerprint,
+                    "suggestions": json.loads(cached["suggestions_json"]),
+                },
+            )
+            return
     if (preview or approved is not None) and approved != fingerprint:
         handler.send_json(
             HTTPStatus.OK,
@@ -169,6 +199,16 @@ def send_ai_suggestions(
     except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
         handler.send_json(HTTPStatus.OK, {"status": "unavailable"})
         return
+    if merge_cache is not None:
+        connection, tracker_id = merge_cache
+        with connection:
+            connection.execute(
+                "INSERT INTO tracker_merge_checks "
+                "(tracker_id, revision, suggestions_json) VALUES (?, ?, ?) "
+                "ON CONFLICT(tracker_id) DO UPDATE SET revision = excluded.revision, "
+                "suggestions_json = excluded.suggestions_json",
+                (tracker_id, fingerprint, json.dumps(suggestions, ensure_ascii=False)),
+            )
     handler.send_json(
         HTTPStatus.OK,
         {"status": "checked", "suggestions": suggestions, "revision": fingerprint},
