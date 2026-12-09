@@ -1741,6 +1741,17 @@ def test_category_history_recovers_missing_code_and_store_punctuation(
         assert item_rules.category_for_item(
             connection, "SMITHS", "012345678901", "CARROTS"
         ) == ("Vegetables")
+        receipt_id = store.create_receipt(connection, "images/uncat.jpg", None)
+        uncategorized = {
+            **payload["items"][0],
+            "category": "Uncategorized",
+        }
+        assert store.save_review(
+            connection, receipt_id, {**payload, "items": [uncategorized]}
+        )
+        assert item_rules.category_for_item(
+            connection, "SMITH’S", "", "BABY CARROTS"
+        ) == "Vegetables"
         assert (
             item_rules.category_for_item(connection, "Other store", "", "BABY CARROTS")
             is None
@@ -1890,6 +1901,30 @@ Total Savings (3 Percent)
     assert carrot["price_cents"] == 193
     assert carrot["source_text"] == ["STO CRT BABY ORGNCFV", "1.93 5"]
     assert sum(item["price_cents"] for item in suggestions["items"]) == 7207
+
+
+@pytest.mark.parametrize(
+    "discount_rows",
+    [
+        ["UHC Tix 80 Msg 0.01-"],
+        ["UHC Tix 80 Msg", "-.01"],
+    ],
+)
+def test_smiths_one_cent_uhc_discount(discount_rows: list[str]) -> None:
+    """Apply a printed penny discount while retaining its OCR evidence.
+
+    Parameters
+    ----------
+    discount_rows : list of str
+        Combined or split OCR rows for the printed Smith's discount.
+    """
+    rows = ["Smith's", "MILK 2.49 B", *discount_rows, "TOTAL 2.48"]
+    parsed = parse_lines([{"text": text} for text in rows])
+    assert parsed["total_cents"] == 248
+    assert len(parsed["items"]) == 1
+    item = parsed["items"][0]
+    assert item["price_cents"] == 248
+    assert item["source_text"] == ["MILK 2.49 B", *discount_rows]
 
 
 def test_parse_comparison_migrates_and_preserves_initial_output(tmp_path: Path) -> None:

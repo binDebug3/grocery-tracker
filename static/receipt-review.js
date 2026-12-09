@@ -18,6 +18,14 @@ const catalogRequests = new Set();
 
 let receiptOpenVersion = 0;
 
+const itemControl = 'button, input, select, textarea, label, a';
+
+function itemPriceCents(value) {
+  const text = value.trim();
+  const amount = /^\d+$/.test(text) ? Number(text) : cents(text);
+  return Number.isSafeInteger(amount) ? amount : null;
+}
+
 function itemField(name, value, fieldClass, type = 'text') {
   const wrapper = document.createElement('label'); wrapper.className = fieldClass; wrapper.append(label(name, 'item-field-label'));
   const input = document.createElement('input'); input.type = type; if (fieldClass === 'item-price') input.inputMode = 'decimal'; input.value = value ?? ''; wrapper.append(input); return wrapper;
@@ -39,6 +47,13 @@ function itemDragHandle(editor) {
   handle.className = 'item-grip';
   handle.textContent = '☰';
   handle.title = 'Drag to reorder, or use the Up and Down arrow keys';
+  let suppressClick = false;
+  editor.addEventListener('click', event => {
+    if (!suppressClick) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    suppressClick = false;
+  }, true);
   function saveOrder() {
     reviewFormDirty = true;
     updateItems();
@@ -55,11 +70,11 @@ function itemDragHandle(editor) {
     saveOrder();
     handle.focus({preventScroll: true});
   });
-  handle.addEventListener('pointerdown', event => {
+  editor.addEventListener('pointerdown', event => {
     if (handle.disabled || !event.isPrimary || event.button !== 0) return;
-    // Cancel the selection gesture at the handle, before Safari starts it.
-    event.preventDefault();
-    if (event.pointerType === 'mouse') handle.focus({preventScroll: true});
+    const fromHandle = handle.contains(event.target);
+    const control = event.target.closest(itemControl);
+    if (!fromHandle && control && !control.matches('.item-name-preview')) return;
     const list = editor.parentElement;
     const pointer = event.pointerId;
     const listeners = new AbortController();
@@ -78,6 +93,8 @@ function itemDragHandle(editor) {
     let edgeSince = null;
     let direction = 0;
     let previousTime;
+    let armed = fromHandle;
+    let timer;
 
     function movePlaceholder() {
       const center = point.clientY - event.clientY + original.top + original.height / 2;
@@ -117,27 +134,58 @@ function itemDragHandle(editor) {
       frame = requestAnimationFrame(followPointer);
     }
 
-    list.setPointerCapture(pointer);
-    document.documentElement.classList.add('receipt-reordering');
-    document.addEventListener('selectstart', selection => selection.preventDefault(), options);
-    list.addEventListener('pointermove', movement => {
+    function capture() {
+      list.setPointerCapture(pointer);
+      document.documentElement.classList.add('receipt-reordering');
+    }
+
+    function stopWaiting(event) {
+      if (event.pointerId !== pointer || list.hasPointerCapture(pointer)) return;
+      clearTimeout(timer);
+      listeners.abort();
+    }
+
+    if (fromHandle) {
+      event.preventDefault();
+      if (event.pointerType === 'mouse') handle.focus({preventScroll: true});
+      capture();
+    } else {
+      timer = setTimeout(() => { armed = true; }, 350);
+      editor.addEventListener('touchmove', movement => {
+        if (armed && movement.cancelable && movement.touches.length === 1) movement.preventDefault();
+      }, {...options, passive: false});
+      editor.addEventListener('contextmenu', menu => {
+        if (armed) menu.preventDefault();
+      }, options);
+      document.addEventListener('pointerup', stopWaiting, options);
+      document.addEventListener('pointercancel', stopWaiting, options);
+    }
+    document.addEventListener('pointermove', movement => {
       if (movement.pointerId !== pointer) return;
       point = movement;
+      if (!armed) {
+        if (Math.hypot(point.clientX - event.clientX, point.clientY - event.clientY) >= 6) stopWaiting(movement);
+        return;
+      }
       if (dragging || Math.abs(point.clientY - event.clientY) < 6) return;
+      if (!fromHandle) capture();
       dragging = true;
       editor.before(placeholder);
       editor.classList.add('item-dragging');
       Object.assign(editor.style, {top: `${original.top}px`, left: `${original.left}px`, width: `${original.width}px`});
       frame = requestAnimationFrame(followPointer);
     }, options);
-    list.addEventListener('pointercancel', movement => {
+    document.addEventListener('pointercancel', movement => {
       if (movement.pointerId === pointer) cancelled = true;
     }, options);
     list.addEventListener('lostpointercapture', lost => {
-      if (lost.pointerId !== pointer) return;
+      if (lost.target !== list || lost.pointerId !== pointer) return;
+      clearTimeout(timer);
       listeners.abort();
       document.documentElement.classList.remove('receipt-reordering');
       if (!dragging) return;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
       cancelAnimationFrame(frame);
       const held = editor.getBoundingClientRect();
       const moved = !cancelled && (placeholder.nextElementSibling === editor
@@ -254,6 +302,14 @@ function addItem(item = {}, placement = 'bottom') {
   price.insertBefore(label('$', 'money-prefix'), priceInput);
   main.append(price);
   priceInput.addEventListener('input', () => editor.classList.toggle('needs-price', !!nameInput.value.trim() && !priceInput.value));
+  priceInput.addEventListener('blur', () => {
+    const amount = itemPriceCents(priceInput.value);
+    if (amount === null) return;
+    const formatted = (amount / 100).toFixed(2);
+    if (priceInput.value === formatted) return;
+    priceInput.value = formatted;
+    priceInput.dispatchEvent(new Event('input', {bubbles: true}));
+  });
   const toggle = document.createElement('button');
   toggle.type = 'button'; toggle.className = 'item-disclosure';
   toggle.append(label('', 'item-chevron'));
@@ -262,11 +318,16 @@ function addItem(item = {}, placement = 'bottom') {
     setItemExpanded(editor, !editor.classList.contains('item-expanded'));
     updateItemDisclosureControls();
   });
+  editor.addEventListener('click', event => {
+    if (event.target.closest(itemControl) || editor.classList.contains('item-expanded')) return;
+    setItemExpanded(editor, true);
+    updateItemDisclosureControls();
+  });
   main.append(toggle);
   const remove = document.createElement('button');
   remove.type = 'button'; remove.className = 'remove-item';
   remove.setAttribute('aria-label', 'Remove item');
-  remove.append(label('×', 'item-remove-icon'), label('Remove item', 'item-remove-text'));
+  remove.append(label('×', 'item-remove-icon'), label('Remove', 'item-remove-text'));
   remove.addEventListener('click', () => removeReviewItem(editor));
   setItemExpanded(editor, false);
   const meta = document.createElement('div'); meta.className = 'item-meta';
@@ -279,12 +340,7 @@ function addItem(item = {}, placement = 'bottom') {
     input.title = 'Check the printed weight. Blank weights are excluded from price comparisons.';
   }
   const unitField = itemField('Unit', item.unit || 'each', 'item-unit');
-  const receipt = document.createElement('button');
-  receipt.type = 'button'; receipt.className = 'secondary-button item-receipt';
-  receipt.textContent = 'Receipt';
-  receipt.setAttribute('aria-label', 'Open original receipt');
-  receipt.addEventListener('click', () => openReceiptImage(receipt));
-  fields.append(quantityField, unitField, receipt);
+  fields.append(quantityField, unitField, remove);
   meta.append(fields);
   const category = document.createElement('div'); category.className = 'item-category';
   const select = document.createElement('select');
@@ -323,7 +379,7 @@ function addItem(item = {}, placement = 'bottom') {
   }
   fields.addEventListener('input', updateMeasured);
   updateMeasured();
-  meta.append(category, measured); editor.append(meta, remove);
+  meta.append(category, measured); editor.append(meta);
   const priceHint = label('Price needed—check the receipt', 'price-hint'); editor.append(priceHint);
   const remember = document.createElement('label'); remember.className = 'item-remember'; remember.hidden = true;
   const rememberBox = document.createElement('input'); rememberBox.type = 'checkbox'; remember.append(rememberBox, label('Remember this name for next time'));
@@ -331,6 +387,7 @@ function addItem(item = {}, placement = 'bottom') {
   editor.dataset.rawName = item.raw_name || item.name || '';
   editor.dataset.itemCode = item.item_code || '';
   editor.dataset.initialName = item.name || '';
+  editor.dataset.manualItem = String(item.manual_item === true);
   const candidateButton = document.createElement('button'); candidateButton.type = 'button'; candidateButton.className = 'catalog-candidate';
   candidateButton.addEventListener('click', () => { nameInput.value = candidateButton.dataset.name; nameInput.dispatchEvent(new Event('input', {bubbles: true})); rememberBox.checked = true; candidateButton.hidden = true; });
   editor.append(candidateButton); setCatalogCandidate(editor, item);
@@ -339,7 +396,7 @@ function addItem(item = {}, placement = 'bottom') {
     editor.classList.toggle('needs-price', !!nameInput.value.trim() && !price.querySelector('input').value);
     remember.hidden = nameInput.value.trim() === editor.dataset.initialName;
     if (remember.hidden) { rememberBox.checked = false; delete remember.dataset.choice; }
-    else if (remember.dataset.choice !== 'manual') rememberBox.checked = true;
+    else if (remember.dataset.choice !== 'manual') rememberBox.checked = editor.dataset.manualItem !== 'true';
   });
   rememberBox.addEventListener('change', () => { remember.dataset.choice = 'manual'; });
   function markEdited() { if (editor.dataset.confidence && editor.dataset.confidence !== 'edited') { editor.dataset.confidence = 'edited'; const cue = editor.querySelector('.confidence-cue'); cue.dataset.level = 'edited'; cue.title = 'Edited after OCR'; cue.setAttribute('aria-label', cue.title); updateConfidenceSummary(); } }
@@ -376,7 +433,7 @@ function reviewPayload() {
   if ((form.elements.total.value && total === null) || (form.elements.tax.value && tax === null)) return null;
   const items = [...document.querySelectorAll('.item-editor')].map(editor => {
     const name = editor.querySelector('.item-name input').value.trim();
-    return {raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, remember_name: editor.querySelector('.item-remember input').checked, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: cents(editor.querySelector('.item-price input').value)};
+    return {raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, remember_name: editor.querySelector('.item-remember input').checked, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents: itemPriceCents(editor.querySelector('.item-price input').value)};
   });
   if (items.some(item => !item.name || item.price_cents === null || item.category === '__new__')) return null;
   const payload = {items, total_cents: total, tax_cents: tax};
@@ -391,6 +448,7 @@ function draftPayload() {
   const items = [...document.querySelectorAll('.item-editor')].map(editor => ({
     raw_name: editor.dataset.rawName || '', item_code: editor.dataset.itemCode || '', initial_name: editor.dataset.initialName || '',
     name: editor.querySelector('.item-name input').value, remember_name: editor.querySelector('.item-remember input').checked,
+    manual_item: editor.dataset.manualItem === 'true',
     remember_choice: editor.querySelector('.item-remember').dataset.choice || '',
     category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value,
     category_predicted: !!editor.querySelector('.ai-category-unverified'),
@@ -439,7 +497,7 @@ function restoreDraft(receipt) {
     const editor = addItem({...item, price_cents: null});
     editor.querySelector('.item-price input').value = item.price_text || '';
     editor.classList.toggle('needs-price', !!item.name && !item.price_text);
-    editor.dataset.initialName = item.initial_name || item.name || '';
+    editor.dataset.initialName = item.initial_name ?? item.name ?? '';
     const remember = editor.querySelector('.item-remember');
     remember.hidden = item.name === editor.dataset.initialName;
     remember.querySelector('input').checked = !!item.remember_name;
@@ -484,7 +542,7 @@ function updateConfidenceSummary() {
 
 function updateReceiptCheck() {
   const form = document.querySelector('#review-form');
-  const prices = [...document.querySelectorAll('.item-price input')].map(input => cents(input.value));
+  const prices = [...document.querySelectorAll('.item-price input')].map(input => itemPriceCents(input.value));
   const total = cents(form.elements.total.value);
   const tax = form.elements.tax.value === '' ? null : cents(form.elements.tax.value);
   const panel = document.querySelector('#receipt-check');
@@ -534,6 +592,7 @@ function updateProcessingBanner(receipt) {
   banner.classList.toggle('review-loading', showLoading);
   banner.textContent = message;
   document.querySelector('#review-form').hidden = showLoading;
+  document.querySelector('#add-item').hidden = showLoading || !!receipt.deleted_at;
   document.querySelector('#manual-review').hidden = !showLoading;
 }
 
@@ -912,7 +971,7 @@ async function openReceipt(id, fromHistory = false) {
 
 function addReviewItem(placement) {
   reviewFormDirty = true;
-  const editor = addItem({}, placement);
+  const editor = addItem({manual_item: true}, placement);
   queueDraftSave();
   editor.scrollIntoView({block: 'center', behavior: 'smooth'});
   editor.querySelector('.item-name').classList.add('item-name-editing');
@@ -941,6 +1000,7 @@ document.querySelector('#undo-item-removal').addEventListener('click', () => {
   const toggle = editor.querySelector('.item-disclosure');
   (toggle.offsetWidth ? toggle : editor.querySelector('.item-name input')).focus({preventScroll: true});
 });
+document.querySelector('#floating-receipt').addEventListener('click', event => openReceiptImage(event.currentTarget));
 document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
 document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
 document.querySelector('#manual-review').addEventListener('click', () => {

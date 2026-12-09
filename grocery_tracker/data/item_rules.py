@@ -103,6 +103,7 @@ def category_for_item(
         "SELECT r.merchant, i.item_code, i.raw_name, i.category FROM items i "
         "JOIN receipts r ON r.id = i.receipt_id "
         "WHERE r.tracker_id = ? AND r.status = 'confirmed' AND r.deleted_at IS NULL "
+        "AND i.category != 'Uncategorized' "
         "AND ((? != '' AND i.item_code = ?) "
         "OR (? != '' AND replace(lower(i.raw_name), ' ', '') = ?))",
         (tracker_id, item_code, item_code, printed_name, printed_name.replace(" ", "")),
@@ -116,7 +117,7 @@ def category_for_item(
         elif printed_name == " ".join(row["raw_name"].casefold().split()):
             by_text.add(row["category"])
     categories = by_code or by_text
-    if len(categories) == 1 and "Uncategorized" not in categories:
+    if len(categories) == 1:
         return categories.pop()
     return None
 

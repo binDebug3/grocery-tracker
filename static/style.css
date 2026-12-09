@@ -1399,10 +1399,17 @@ dialog p {
 .catalog-candidate[hidden] {
   display:none
 }
+.review-top-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
 .review-actions {
   display:flex;
   justify-content:flex-end;
-  margin:0 0 8px
+  margin-inline-start: auto;
 }
 .review-actions button {
   border:0;
@@ -1632,6 +1639,7 @@ dialog p {
   min-height: 24px;
   padding: 0;
   line-height: 1;
+  font-size: 22px;
   cursor: grab;
   touch-action: none;
 }
@@ -2389,12 +2397,23 @@ dialog p {
 
 .item-quantity-fields { display: contents; }
 .item-list-tools, .item-disclosure, .item-name-preview, .item-measured,
-.item-editor .item-receipt, .item-remove-text { display: none; }
+.item-remove-text { display: none; }
 .item-name-label { width: 100%; }
+#floating-receipt {
+  position: fixed;
+  z-index: 4;
+  inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  box-shadow: 0 3px 14px #0003;
+}
 .item-removal {
   position: fixed;
   z-index: 4;
-  inset: auto 16px 16px auto;
+  inset: auto 72px 16px auto;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2407,8 +2426,13 @@ dialog p {
 .item-removal[hidden] { display: none; }
 .item-removal button { min-height: 40px; }
 
+@media (max-width: 850px) {
+  #floating-receipt, .item-removal {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+}
+
 @media (max-width: 650px) {
-  .item-removal { bottom: calc(74px + env(safe-area-inset-bottom)); }
   #review-form #item-count { display: none; }
   .item-list-tools, .item-list-actions { display: flex; align-items: center; gap: 4px 9px; }
   .item-list-tools { justify-content: space-between; flex-wrap: wrap; margin: 4px 0; font-size: 12px; }
@@ -2428,7 +2452,7 @@ dialog p {
   #item-list .item-editor.item-dragging { outline: 1px solid #8fb99b; }
   .item-editor .item-main, .item-editor .item-meta { display: contents; }
   .item-editor .item-order { grid-area: 1 / 1 / 3; padding-top: 4px; justify-items: center; }
-  .item-editor .item-order .item-grip { min-height: 36px; }
+  .item-editor .item-order .item-grip { min-height: 36px; transform: translateY(9px); }
   .item-editor .confidence-cue { left: 22px; top: 6px; }
   .item-editor .item-name { grid-area: 1 / 2; min-width: 0; }
   .item-editor .item-name .item-field-label, .item-editor .item-price .item-field-label {
@@ -2496,21 +2520,13 @@ dialog p {
   }
   .item-editor .item-quantity-fields label { display: grid; gap: 3px; font-size: 12px; }
   #item-list .item-quantity-fields input { min-width: 0; }
-  .item-editor.item-expanded .item-receipt {
-    display: inline-block;
-    min-height: 40px;
-    padding: 5px 8px;
-    background: light-dark(#d7ead7, #355240);
-    color: light-dark(#214e33, #e0f7e5);
-  }
   .item-editor .remove-item { display: none; }
   .item-editor.item-expanded .remove-item {
     display: block;
     position: static;
-    grid-area: 5 / 2 / auto / -1;
-    justify-self: start;
     width: auto;
     min-height: 40px;
+    padding-inline: 8px;
     font-size: 12px;
   }
   .item-remove-icon { display: none; }

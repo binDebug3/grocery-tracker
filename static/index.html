@@ -65,9 +65,20 @@
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
+        <button type="button" class="secondary-button" id="floating-receipt" aria-label="View receipt" title="View receipt">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 3l2 1.5L9.5 3 12 4.5 14.5 3 17 4.5 19 3v18l-2-1.5-2.5 1.5-2.5-1.5L9.5 21 7 19.5 5 21zM9 9h6m-6 4h6"/>
+          </svg>
+        </button>
         <div id="processing-banner" class="processing-banner" role="status" hidden></div>
         <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
-        <div class="review-actions"><button type="button" id="trash-receipt">Move receipt to Trash</button><button type="button" id="restore-receipt" hidden>Restore receipt</button></div>
+        <div class="review-top-actions">
+          <button type="button" class="secondary-button" id="add-item">Add item</button>
+          <div class="review-actions">
+            <button type="button" id="trash-receipt">Move receipt to Trash</button>
+            <button type="button" id="restore-receipt" hidden>Restore receipt</button>
+          </div>
+        </div>
         <section id="duplicate-review" class="duplicate-review" aria-labelledby="duplicate-review-title" hidden>
           <strong id="duplicate-review-title">Possible duplicate</strong>
           <p id="duplicate-review-reason" role="status"></p>
@@ -80,7 +91,7 @@
             <div class="panel-head"><h3>Purchase details</h3><button type="button" class="secondary-button" id="save-draft">Save draft</button><span id="draft-status" role="status"></span></div>
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>
             <details id="location-details" class="location-details"><summary>Store location <span id="location-summary"></span></summary><div class="field-grid"><label class="wide">Street address<input name="street" autocomplete="street-address" placeholder="Street address"></label><label>City<input name="city" autocomplete="address-level2" placeholder="City"></label><label>State<input name="state" autocomplete="address-level1" placeholder="State"></label><label>ZIP<input name="zip_code" autocomplete="postal-code" placeholder="ZIP"></label></div></details>
-            <div class="items-head"><div><h3>Purchased items <span id="item-count"></span></h3><small id="confidence-summary">OCR text scores appear beside each item</small></div><button type="button" class="secondary-button" id="add-item">＋ Add item</button></div>
+            <div class="items-head"><div><h3>Purchased items <span id="item-count"></span></h3><small id="confidence-summary">OCR text scores appear beside each item</small></div></div>
             <div class="item-columns" aria-hidden="true">
               <span>#</span><span>Item</span><span>Price</span><span>Qty</span><span>Unit</span><span>Category</span><span></span>
             </div>
@@ -103,7 +114,7 @@
               <span role="status">Item removed</span>
               <button type="button" class="plain-link" id="undo-item-removal">Undo</button>
             </div>
-            <button type="button" class="secondary-button add-item-bottom" id="add-item-bottom">＋ Add item at bottom</button>
+            <button type="button" class="secondary-button add-item-bottom" id="add-item-bottom">Add item</button>
             <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>
               <h3 id="receipt-ai-title">AI receipt check</h3>
               <p id="receipt-ai-status" role="status"></p>

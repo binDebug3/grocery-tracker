@@ -23,6 +23,11 @@ COSTCO_AMOUNT = re.compile(
 COSTCO_LEADING_MARKER = re.compile(r"[A-Z]\s+", re.IGNORECASE)
 SMITHS_HEADER = re.compile(r"SMITH(?:['’I])?S", re.IGNORECASE)
 SMITHS_MARKERS = {"FV", "SC", "WT", "IM"}
+SMITHS_UHC_LABEL = re.compile(r"UHC\s+TIX\s+80\s+MSG\b", re.IGNORECASE)
+SMITHS_DISCOUNT_AMOUNT = re.compile(
+    r"\s*[\-−]?\s*\$?(0?[.,]\d{2})\s*[\-−]?\s*[A-Z]?\s*",
+    re.IGNORECASE,
+)
 QUANTITY_DETAIL = re.compile(
     r"(\d+)\s+AT\s+\d+\s+FOR\s+\$?\d{0,5}[.,]\d{2}",
     re.IGNORECASE,
@@ -91,7 +96,7 @@ SPLIT_SUMMARY = re.compile(
 
 
 # Bump when parser output changes so stored initial results remain identifiable.
-PARSER_VERSION = "3"
+PARSER_VERSION = "4"
 
 
 def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
@@ -183,7 +188,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         result.update(merchant="Costco", parser_version="heuristic-10")
     smiths = SMITHS_HEADER.fullmatch(result["merchant"]) is not None
     if smiths:
-        result["merchant"] = "Smith's"
+        result.update(merchant="Smith's", parser_version="heuristic-11")
     item_amount = SMITHS_AMOUNT if smiths else AMOUNT
     for text in texts:
         date = DATE.search(text)
@@ -260,14 +265,34 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     pending_confidence: float | None = None
     pending_row = -1
     pending_weight: re.Match[str] | None = None
+    discount_amount_row = -1
     for row_index in range(first_purchase, len(rows)):
         text, row_confidence = rows[row_index]
+        if row_index == discount_amount_row:
+            continue
         if re.match(
             r"(?:SUBTOTAL|(?:GRAND\s+)?TOTAL|TENDER|PAYMENT|\*{2,}\s*BALANCE)\b",
             text,
             re.IGNORECASE,
         ):
             break
+        uhc_label = SMITHS_UHC_LABEL.match(text) if smiths else None
+        if uhc_label:
+            amount_text = text[uhc_label.end() :]
+            amount_row = row_index
+            if not amount_text.strip() and row_index + 1 < len(rows):
+                amount_row += 1
+                amount_text = rows[amount_row][0]
+            discount = SMITHS_DISCOUNT_AMOUNT.fullmatch(amount_text)
+            if discount and _cents(discount[1]) == 1 and result["items"]:
+                previous = result["items"][-1]
+                if previous["price_cents"] > 0:
+                    previous["price_cents"] -= 1
+                    discount_amount_row = amount_row
+                    for index in range(row_index, amount_row + 1):
+                        previous["source_rows"].append(index)
+                        previous["source_text"].append(rows[index][0])
+            continue
         amount = item_amount.search(text)
         detail_weight = SPLIT_WEIGHT.fullmatch(text) or WALMART_WEIGHT.fullmatch(text)
         if detail_weight:
