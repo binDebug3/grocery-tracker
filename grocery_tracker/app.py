@@ -20,13 +20,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import accounts
-import item_rules
-import store
-from ai_requests import review_with_ai, suggest_merges_with_ai
-from tracker_requests import manage_trackers
+from grocery_tracker.data import item_rules, store
+from grocery_tracker.web import accounts
+from grocery_tracker.web.ai_requests import (
+    review_with_ai,
+    suggest_merges_with_ai,
+)
+from grocery_tracker.web.tracker_requests import manage_trackers
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("GROCERY_DATA_DIR", ROOT / "data"))
 STATIC_DIR = ROOT / "static"
 MAX_REQUEST_BYTES = 42 * 1024 * 1024
@@ -56,7 +58,7 @@ def queue_receipt(receipt_id: str) -> None:
         from temporalio.common import WorkflowIDConflictPolicy
         from temporalio.exceptions import TemporalError
 
-        from receipt_workflow import ReceiptWorkflow
+        from grocery_tracker.receipts.receipt_workflow import ReceiptWorkflow
 
         try:
             client = await Client.connect(address)
@@ -93,7 +95,7 @@ def queue_catalog(receipt_id: str, retry: bool = False) -> None:
         from temporalio.common import WorkflowIDConflictPolicy
         from temporalio.exceptions import TemporalError
 
-        from receipt_workflow import CatalogWorkflow
+        from grocery_tracker.receipts.receipt_workflow import CatalogWorkflow
 
         try:
             client = await Client.connect(address)

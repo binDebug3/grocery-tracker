@@ -47,11 +47,19 @@
         </section>
         <section class="surface home-upload" id="home-upload" aria-labelledby="upload-title" hidden></section>
         <div class="metric-grid" id="home-metrics"></div>
-        <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SPENDING MIX</div><h2 id="home-category-title">Categories this month</h2></div></div><div id="home-categories"></div></section></div>
+        <div class="home-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Latest receipts</h2></div><button class="plain-link" data-view="receipts">View all →</button></div><div id="home-receipts"></div></section><section class="surface"><div class="section-head"><h2>Item spending</h2><span id="home-category-period">This month</span></div><div id="home-categories"></div></section></div>
       </section>
       <section id="receipts-view" class="view" hidden>
-        <div class="toolbar"><label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label><label>Status<select id="receipt-status-filter"><option value="all">All receipts</option><option value="needs-review">Needs review</option><option value="confirmed">Confirmed</option><option value="trash">Trash</option></select></label></div>
-        <p class="fine-print" id="receipt-count">0 receipts</p>
+        <div class="receipt-list-controls">
+          <label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label>
+          <div class="receipt-filters" role="group" aria-label="Receipt status">
+            <button type="button" data-receipt-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-receipt-filter="needs-review" aria-pressed="false">Needs review</button>
+            <button type="button" data-receipt-filter="confirmed" aria-pressed="false">Confirmed</button>
+          </div>
+          <button class="receipt-trash-filter" type="button" data-receipt-filter="trash" aria-pressed="false">Trash</button>
+          <p class="fine-print" id="receipt-count" role="status">0 receipts</p>
+        </div>
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
@@ -116,7 +124,7 @@
           <ul id="coming-up-items" class="coming-up-items"></ul>
           <button type="button" class="plain-link" id="coming-up-toggle" hidden></button><p id="coming-up-empty" class="fine-print">Loading purchase history…</p>
         </section>
-        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">ITEM SPENDING</div><h2>By category</h2></div></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><h2>Item spending</h2></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
         <section class="surface spending-section" aria-labelledby="spending-title">
           <div class="section-head">
             <h2 id="spending-title">Spending over time</h2>

@@ -8,18 +8,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
     && mkdir /data \
     && chown 10001:10001 /data
 
-COPY app.py /app/app.py
-COPY ai_requests.py /app/ai_requests.py
-COPY tracker_requests.py /app/tracker_requests.py
-COPY accounts.py /app/accounts.py
-COPY receipt_ai.py /app/receipt_ai.py
-COPY store.py /app/store.py
-COPY schema.py /app/schema.py
-COPY item_rules.py /app/item_rules.py
-COPY receipt_suggestions.py /app/receipt_suggestions.py
-COPY catalog.py /app/catalog.py
-COPY receipt_workflow.py /app/receipt_workflow.py
-COPY receipt_parser.py /app/receipt_parser.py
+COPY grocery_tracker/ /app/grocery_tracker/
 COPY static/ /app/static/
 
 USER 10001:10001
@@ -35,19 +24,11 @@ RUN pip install --no-cache-dir -r /app/requirements.txt -r /app/requirements-ocr
 RUN mkdir /data && chown 10001:10001 /data
 
 FROM worker-deps AS worker
-COPY worker.py /app/worker.py
-COPY store.py /app/store.py
-COPY schema.py /app/schema.py
-COPY item_rules.py /app/item_rules.py
-COPY receipt_suggestions.py /app/receipt_suggestions.py
-COPY catalog.py /app/catalog.py
-COPY receipt_workflow.py /app/receipt_workflow.py
-COPY receipt_parser.py /app/receipt_parser.py
-COPY ocr.py /app/ocr.py
+COPY grocery_tracker/ /app/grocery_tracker/
 USER 10001:10001
-CMD ["python", "/app/worker.py"]
+CMD ["python", "-m", "grocery_tracker.worker"]
 
 FROM base AS app
 
 EXPOSE 8765
-CMD ["python", "/app/app.py", "--host", "0.0.0.0"]
+CMD ["python", "-m", "grocery_tracker.app", "--host", "0.0.0.0"]

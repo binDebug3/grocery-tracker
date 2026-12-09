@@ -1,6 +1,8 @@
 *
 !requirements.txt
 !requirements-ocr.txt
-!/*.py
+!grocery_tracker/
+!grocery_tracker/**
+grocery_tracker/**/__pycache__/
 !static/
 !static/**

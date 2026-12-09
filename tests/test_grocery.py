@@ -16,11 +16,10 @@ from urllib.error import HTTPError, URLError
 import pytest
 import yaml
 
-import app
-import item_rules
-import receipt_ai
-import store
-from receipt_parser import parse_lines
+from grocery_tracker import app
+from grocery_tracker.data import item_rules, store
+from grocery_tracker.receipts import receipt_ai
+from grocery_tracker.receipts.receipt_parser import parse_lines
 
 
 def test_ai_chat_allows_a_cold_model_load(monkeypatch: pytest.MonkeyPatch) -> None:

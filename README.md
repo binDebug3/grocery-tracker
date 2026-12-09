@@ -34,14 +34,19 @@ See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
 
 ## Run locally
 
-From this directory, run `python app.py` and open `http://127.0.0.1:8765`.
+From this directory, run `python -m grocery_tracker.app` and open
+`http://127.0.0.1:8765`.
 Use the same Python 3.13 version as the container for development. This
 loopback preview supports upload and manual review without authentication.
 Set `GROCERY_DATA_DIR` to keep development data outside the checkout.
 
 For OCR, install both requirements files and start a local Temporal
-development server on `127.0.0.1:7233`. Run `python worker.py` and start
-the web app with `GROCERY_TEMPORAL_ADDRESS=127.0.0.1:7233 python app.py`.
+development server on `127.0.0.1:7233`. Run `python -m grocery_tracker.worker`
+and start the web app with:
+
+```sh
+GROCERY_TEMPORAL_ADDRESS=127.0.0.1:7233 python -m grocery_tracker.app
+```
 
 ## Run with Docker
 
@@ -57,12 +62,13 @@ See the [self-hosting guide](README.public.md) and
 | Receipt editing, drafts, and AI proposals | [receipt-review.js](static/receipt-review.js) |
 | Insights and merge review | [insights.js](static/insights.js), [merge-review.js](static/merge-review.js) |
 | Browser requests and matching-rule editor | [api.js](static/api.js), [rules.js](static/rules.js) |
-| HTTP routing, AI endpoints, and tracker administration | [app.py](app.py), [ai_requests.py](ai_requests.py), [tracker_requests.py](tracker_requests.py) |
-| Database and reusable item rules | [schema.py](schema.py), [store.py](store.py), [item_rules.py](item_rules.py) |
-| OCR, parsing, and review enrichment | [worker.py](worker.py), [receipt_parser.py](receipt_parser.py), [receipt_suggestions.py](receipt_suggestions.py) |
+| HTTP routing, AI endpoints, and tracker administration | [app.py](grocery_tracker/app.py), [ai_requests.py](grocery_tracker/web/ai_requests.py), [tracker_requests.py](grocery_tracker/web/tracker_requests.py) |
+| Database and reusable item rules | [schema.py](grocery_tracker/data/schema.py), [store.py](grocery_tracker/data/store.py), [item_rules.py](grocery_tracker/data/item_rules.py) |
+| OCR, parsing, and review enrichment | [worker.py](grocery_tracker/worker.py), [receipt_parser.py](grocery_tracker/receipts/receipt_parser.py), [receipt_suggestions.py](grocery_tracker/receipts/receipt_suggestions.py) |
 
 The worker retains the original OCR and the first parser result separately
-from the confirmed review. The running parser lives in `receipt_parser.py`.
+from the confirmed review. The running parser lives in
+`grocery_tracker/receipts/receipt_parser.py`.
 The declarations in `formal_logic/` are a reference and are currently
 outside the runtime path.
 

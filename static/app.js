@@ -176,7 +176,7 @@ async function loadHome() {
     const period = homePeriod.value;
     const periodLabel = homePeriod.selectedOptions[0].textContent;
     const periodPurchases = homePeriodPurchases(purchases, period);
-    document.querySelector('#home-category-title').textContent = `Categories · ${periodLabel}`;
+    document.querySelector('#home-category-period').textContent = periodLabel;
     const activeReceipts = receipts.filter(receipt => !receipt.deleted_at);
     const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(

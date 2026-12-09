@@ -19,14 +19,15 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
 from temporalio.worker import Worker
 
-import catalog
-import ocr
-import store
-from receipt_workflow import CatalogWorkflow, ReceiptWorkflow
-
-DATA_DIR = Path(
-    os.environ.get("GROCERY_DATA_DIR", Path(__file__).resolve().parent / "data")
+from grocery_tracker.data import catalog, store
+from grocery_tracker.receipts import ocr
+from grocery_tracker.receipts.receipt_workflow import (
+    CatalogWorkflow,
+    ReceiptWorkflow,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = Path(os.environ.get("GROCERY_DATA_DIR", ROOT / "data"))
 LOGGER = logging.getLogger(__name__)
 TEMPORAL_ADDRESS = os.environ.get("GROCERY_TEMPORAL_ADDRESS", "127.0.0.1:7233")
 TASK_QUEUE = "grocery-receipts"

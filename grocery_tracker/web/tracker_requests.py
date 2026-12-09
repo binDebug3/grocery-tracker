@@ -6,13 +6,13 @@ import sqlite3
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-import accounts
-import item_rules
-import receipt_ai
-from ai_requests import ai_preferences, test_ai_provider
+from grocery_tracker.data import item_rules
+from grocery_tracker.receipts import receipt_ai
+from grocery_tracker.web import accounts
+from grocery_tracker.web.ai_requests import ai_preferences, test_ai_provider
 
 if TYPE_CHECKING:
-    from app import GroceryHandler
+    from grocery_tracker.app import GroceryHandler
 
 
 def manage_trackers(

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import store
+from grocery_tracker.data import store
 
 
 def test_incomplete_review_draft_survives_reopen_and_clears_on_confirm(

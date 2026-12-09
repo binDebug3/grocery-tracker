@@ -6,14 +6,14 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-import catalog
-from item_rules import (
+from grocery_tracker.data import catalog
+from grocery_tracker.data.item_rules import (
     category_for_item,
     list_archived_categories,
     match_rule,
     name_for_item,
 )
-from receipt_parser import parse_lines
+from grocery_tracker.receipts.receipt_parser import parse_lines
 
 
 def build_receipt_suggestions(

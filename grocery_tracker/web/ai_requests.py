@@ -12,12 +12,11 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 
-import item_rules
-import receipt_ai
-import store
+from grocery_tracker.data import item_rules, store
+from grocery_tracker.receipts import receipt_ai
 
 if TYPE_CHECKING:
-    from app import GroceryHandler
+    from grocery_tracker.app import GroceryHandler
 
 # Serialize overlapping checks without holding a SQLite write transaction
 # during the provider call. The HTTP service runs in a single process.

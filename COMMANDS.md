@@ -35,7 +35,7 @@ change, check compatibility and preserve a snapshot of any new writes.
 
 ## Refresh the product catalog
 
-Run `python import_grocery_catalog.py --help` from the
+Run `python -m grocery_tracker.data.import_grocery_catalog --help` from the
 repository root for the importer inputs. Pass the Grocery data volume as
 `--data-dir` and an Open Food Facts CSV archive, USDA Branded CSV ZIP, or both.
 Store the archives outside Git and back up the data volume first. The

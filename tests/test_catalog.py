@@ -5,10 +5,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
-import catalog
-import import_grocery_catalog
-import store
-from receipt_parser import parse_lines
+from grocery_tracker.data import catalog, import_grocery_catalog, store
+from grocery_tracker.receipts.receipt_parser import parse_lines
 
 
 def test_offline_import_matches_repaired_code_and_text(tmp_path: Path) -> None:

@@ -9,31 +9,77 @@ const selectedPhotoUrls = {receipt: [], groceries: []};
 let receiptBatch = [];
 let batchUploading = false;
 
-function receiptRow(receipt) {
+const receiptFilters = document.querySelectorAll('#receipts-view [data-receipt-filter]');
+const receiptDateFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium', timeZone: 'UTC',
+});
+const receiptStatusLabels = {
+  uploaded: 'Waiting to parse',
+  processing: 'Processing',
+  needs_review: 'Needs review',
+  failed: 'Parsing failed',
+};
+
+function receiptDate(receipt) {
+  const source = receipt.purchased_at || receipt.uploaded_at?.slice(0, 10);
+  if (!source) return '';
+  const date = new Date(`${source}T00:00:00Z`);
+  const formatted = Number.isNaN(date.getTime()) ? source : receiptDateFormat.format(date);
+  return receipt.purchased_at ? formatted : `Uploaded ${formatted}`;
+}
+
+function receiptRow(receipt, compact = false) {
   const row = document.createElement('button'); row.className = 'receipt-row'; row.type = 'button'; row.addEventListener('click', () => openReceipt(receipt.id));
-  row.append(label('▤', 'receipt-icon'));
+  if (!compact) row.append(label('▤', 'receipt-icon'));
   const middle = document.createElement('div'); const name = document.createElement('strong'); name.textContent = receipt.merchant || 'New receipt'; middle.append(name);
-  const date = document.createElement('small'); date.textContent = [receipt.purchased_at || `Uploaded ${receipt.uploaded_at.slice(0, 10)}`, receipt.city].filter(Boolean).join(' · '); middle.append(date);
+  const date = document.createElement('small');
+  const dateText = compact ? receiptDate(receipt)
+    : receipt.purchased_at || `Uploaded ${receipt.uploaded_at.slice(0, 10)}`;
+  date.textContent = [dateText, receipt.city].filter(Boolean).join(' · ');
+  middle.append(date);
   if (!receipt.deleted_at && receipts.some(other => other.id !== receipt.id && !other.deleted_at && other.receipt_image === receipt.receipt_image)) middle.append(label('Duplicate photo', 'duplicate-badge'));
   if (receipt.draft_updated_at && !receipt.deleted_at) middle.append(label('Draft saved', 'duplicate-badge'));
   row.append(middle);
-  const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount); right.append(label(receipt.deleted_at ? 'In Trash' : receipt.status.replaceAll('_', ' '), 'status')); row.append(right);
+  const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount);
+  if (!compact) {
+    right.append(label(receipt.deleted_at ? 'In Trash' : receipt.status.replaceAll('_', ' '), 'status'));
+  } else if (!receipt.deleted_at && receipt.status !== 'confirmed') {
+    right.append(label(receiptStatusLabels[receipt.status] || 'Needs review', 'receipt-row-status'));
+  }
+  row.append(right);
   return row;
 }
 
 function renderReceipts() {
   const list = document.querySelector('#receipt-list'); list.replaceChildren();
   const query = document.querySelector('#receipt-search').value.trim().toLowerCase();
-  const filter = document.querySelector('#receipt-status-filter').value;
+  const filter = document.querySelector(
+    '#receipts-view [data-receipt-filter][aria-pressed="true"]',
+  ).dataset.receiptFilter;
   const shown = receipts.filter(receipt => {
-    const matchesText = [receipt.merchant, receipt.city, receipt.state, receipt.purchased_at, receipt.uploaded_at].some(value => String(value || '').toLowerCase().includes(query));
+    const matchesText = !query || [
+      receipt.merchant, receipt.city, receipt.state,
+      receipt.purchased_at, receipt.uploaded_at, receiptDate(receipt),
+    ].some(value => String(value || '').toLowerCase().includes(query));
     const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && (filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed'));
     return matchesText && matchesStatus;
   });
   const activeCount = receipts.filter(receipt => !receipt.deleted_at).length;
-  document.querySelector('#receipt-count').textContent = `${shown.length} of ${filter === 'trash' ? receipts.length - activeCount : activeCount} receipts`;
-  if (!shown.length) { list.append(emptyState(activeCount ? 'No matching receipts.' : 'Your grocery history starts here.', activeCount ? 'Try another search or status.' : 'Add a receipt to begin your private archive.')); return; }
-  shown.forEach(receipt => list.append(receiptRow(receipt)));
+  const total = filter === 'trash' ? receipts.length - activeCount : activeCount;
+  const count = shown.length === total ? String(total) : `${shown.length} of ${total}`;
+  document.querySelector('#receipt-count').textContent =
+    `${count} ${total === 1 ? 'receipt' : 'receipts'}`;
+  if (!shown.length) {
+    if (filter === 'trash' && !total) {
+      list.append(emptyState('Trash is empty.', 'Receipts you move to Trash appear here.'));
+    } else if (activeCount || filter === 'trash') {
+      list.append(emptyState('No matching receipts.', 'Try another search or status.'));
+    } else {
+      list.append(emptyState('Your grocery history starts here.', 'Add a receipt to begin your private archive.'));
+    }
+    return;
+  }
+  shown.forEach(receipt => list.append(receiptRow(receipt, true)));
 }
 
 async function loadReceipts() {
@@ -51,7 +97,14 @@ function readFile(file) {
 
 
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
-document.querySelector('#receipt-status-filter').addEventListener('change', renderReceipts);
+for (const button of receiptFilters) {
+  button.addEventListener('click', () => {
+    for (const filter of receiptFilters) {
+      filter.setAttribute('aria-pressed', String(filter === button));
+    }
+    renderReceipts();
+  });
+}
 const dialog = document.querySelector('#upload-dialog');
 const uploadForm = document.querySelector('#upload-form');
 const homeUpload = document.querySelector('#home-upload');
