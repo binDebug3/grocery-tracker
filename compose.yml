@@ -108,7 +108,7 @@ services:
       context: .
       dockerfile: Dockerfile.proxy
     healthcheck:
-      test: ["CMD", "/usr/local/bin/healthcheck-busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
       start_period: 30s
       interval: 30s
       timeout: 5s

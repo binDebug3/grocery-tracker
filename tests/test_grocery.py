@@ -747,6 +747,10 @@ def test_grocery_proxy_is_the_only_published_service() -> None:
     assert config["networks"]["backend"]["internal"] is True
     proxy = services["oauth2-proxy"]
     assert proxy["build"] == {"context": ".", "dockerfile": "Dockerfile.proxy"}
+    probe = proxy["healthcheck"]["test"]
+    assert probe[:3] == ["CMD", "/usr/local/bin/busybox", "wget"]
+    proxy_dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile.proxy"
+    assert f"COPY --from=probe /bin/busybox {probe[1]}" in proxy_dockerfile.read_text()
     for service in ("grocery", "ocr-worker", "oauth2-proxy"):
         build = services[service]["build"]
         assert build["context"] == "."
