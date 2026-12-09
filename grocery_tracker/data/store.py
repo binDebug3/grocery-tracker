@@ -9,6 +9,7 @@ import json
 import math
 import sqlite3
 import uuid
+from collections.abc import Generator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -341,6 +342,82 @@ def list_receipts(
         (tracker_id,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def receipt_comparisons(
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    receipt_ids: list[str] | None,
+) -> Generator[tuple[dict[str, Any], str]]:
+    """Read saved parser feedback for confirmed receipts in one tracker.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker.
+    receipt_ids : list of str or None
+        Specific receipts to include, or None for all confirmed receipts.
+
+    Yields
+    ------
+    tuple of dict and str
+        Comparison data and the original receipt's relative photo path.
+    """
+    selected = json.dumps(receipt_ids) if receipt_ids is not None else None
+    rows = connection.execute(
+        """
+        SELECT r.*, p.parser_version, p.initial_parse_json, p.final_review_json,
+            o.lines_json
+        FROM receipts r
+        LEFT JOIN receipt_parse_comparisons p ON p.receipt_id = r.id
+        LEFT JOIN ocr_results o ON o.rowid = (
+            SELECT rowid FROM ocr_results
+            WHERE receipt_id = r.id AND status = 'completed'
+            ORDER BY rowid LIMIT 1
+        )
+        WHERE r.tracker_id = ? AND r.status = 'confirmed' AND r.deleted_at IS NULL
+            AND (? IS NULL OR r.id IN (SELECT value FROM json_each(?)))
+        ORDER BY r.uploaded_at DESC, r.id DESC
+        """,
+        (tracker_id, selected, selected),
+    )
+    for row in rows:
+        if row["final_review_json"] is None:
+            corrected = {
+                field: row[field]
+                for field in (
+                    "merchant", "purchased_at", "street", "city", "state",
+                    "zip_code", "tax_cents", "total_cents",
+                )
+            }
+            corrected["items"] = [
+                dict(item)
+                for item in connection.execute(
+                    "SELECT raw_name, item_code, name, category, quantity, unit, "
+                    "price_cents FROM items WHERE receipt_id = ? ORDER BY position",
+                    (row["id"],),
+                )
+            ]
+        else:
+            corrected = json.loads(row["final_review_json"])
+        lines = json.loads(row["lines_json"]) if row["lines_json"] else None
+        yield {
+            "receipt_id": row["id"],
+            "parser_version": row["parser_version"],
+            "original_parse": (
+                json.loads(row["initial_parse_json"])
+                if row["initial_parse_json"] is not None
+                else None
+            ),
+            "corrected_receipt": corrected,
+            "ocr_text": (
+                "\n".join(str(line.get("text", "")) for line in lines)
+                if lines is not None
+                else None
+            ),
+        }, row["receipt_image"]
 
 
 def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:

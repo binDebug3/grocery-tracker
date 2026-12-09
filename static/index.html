@@ -53,7 +53,10 @@
       </section>
       <section id="receipts-view" class="view" hidden>
         <div class="receipt-list-controls">
-          <label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label>
+          <div class="receipt-search-tools">
+            <label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label>
+            <button type="button" class="secondary-button" id="export-receipt-comparisons" disabled>Export comparisons</button>
+          </div>
           <div class="receipt-filters" role="group" aria-label="Receipt status">
             <button type="button" data-receipt-filter="all" aria-pressed="true">All</button>
             <button type="button" data-receipt-filter="needs-review" aria-pressed="false">Needs review</button>
@@ -74,6 +77,7 @@
         <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
         <div class="review-top-actions">
           <button type="button" class="secondary-button" id="add-item">Add item</button>
+          <button type="button" class="secondary-button" id="download-receipt-comparison" hidden>Download comparison</button>
           <div class="review-actions">
             <button type="button" id="trash-receipt">Move receipt to Trash</button>
             <button type="button" id="restore-receipt" hidden>Restore receipt</button>
@@ -335,6 +339,23 @@
     </form>
   </dialog>
   <dialog id="image-dialog" aria-label="Photo viewer"><button type="button" id="close-image" aria-label="Close photo">×</button><div id="image-viewer"><img id="expanded-image" alt="Enlarged purchase photo"></div></dialog>
+  <dialog id="receipt-export" aria-labelledby="receipt-export-title">
+    <form>
+      <div class="dialog-head">
+        <h2 id="receipt-export-title">Export comparisons</h2>
+        <button type="button" class="close-button" data-close-export aria-label="Close export options">×</button>
+      </div>
+      <fieldset id="receipt-export-scope">
+        <legend>Receipts to export</legend>
+        <label><input type="radio" name="scope" value="selected"><span id="export-selected-label">Selected receipts</span></label>
+        <label><input type="radio" name="scope" value="all"><span id="export-all-label">All confirmed receipts</span></label>
+      </fieldset>
+      <p class="fine-print">Includes the original parse, corrected receipt, OCR text, and parser version where available.</p>
+      <label class="export-photos"><input type="checkbox" name="photos"> Include original receipt photos</label>
+      <p class="fine-print" id="receipt-export-status" role="status"></p>
+      <button type="submit" class="primary-button" id="start-receipt-export">Download comparison</button>
+    </form>
+  </dialog>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

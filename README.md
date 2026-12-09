@@ -10,10 +10,15 @@ purchases you want included in spending and price history.
   be opened from the existing record. After parsing, a match on store, date,
   and total prompts you to compare the receipts before deciding whether to
   keep both.
+  Use **Export comparisons** beside the receipt search to download selected
+  confirmed receipts or all confirmed receipts in the active tracker.
 - **Review** shows editable suggestions, OCR evidence, and a subtotal and tax
   check. Drafts save incomplete edits and row order. Confirmed changes can
   remember a name or category for matching printed items on later receipts.
   A stale edit stays visible if someone else saved the receipt first.
+  **Download comparison** on a confirmed receipt includes the saved parse,
+  corrected receipt, OCR text, and parser version when available. Original
+  receipt photos are optional and excluded by default.
 - **Insights** uses confirmed purchases. Compare spending, prices, and repeat
   purchase timing. Weight comparisons use a common per-pound basis and keep
   the original quantities in history. Merge review requires compatible units.

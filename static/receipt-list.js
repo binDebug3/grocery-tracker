@@ -1,8 +1,12 @@
 import {imageDialog, openImage} from './receipt-image.js';
 import {currentPage, emptyState, label, loadHome, money, request, views} from './app.js';
+import {openReceiptExport} from './receipt-export.js';
 import {currentReceipt, openReceipt, receiptOpenVersion} from './receipt-review.js';
 
 let receipts = [];
+const selectedForExport = new Set();
+const exportButton = document.querySelector('#export-receipt-comparisons');
+const canExport = receipt => receipt.status === 'confirmed' && !receipt.deleted_at;
 
 const selectedPhotos = {receipt: [], groceries: []};
 const selectedPhotoUrls = {receipt: [], groceries: []};
@@ -67,8 +71,19 @@ function renderReceipts() {
   const activeCount = receipts.filter(receipt => !receipt.deleted_at).length;
   const total = filter === 'trash' ? receipts.length - activeCount : activeCount;
   const count = shown.length === total ? String(total) : `${shown.length} of ${total}`;
-  document.querySelector('#receipt-count').textContent =
-    `${count} ${total === 1 ? 'receipt' : 'receipts'}`;
+  const receiptCount = document.querySelector('#receipt-count');
+  const countText = `${count} ${total === 1 ? 'receipt' : 'receipts'}`;
+  const exportable = receipts.filter(canExport);
+  const validIds = new Set(exportable.map(receipt => receipt.id));
+  for (const id of selectedForExport) {
+    if (!validIds.has(id)) selectedForExport.delete(id);
+  }
+  function updateSelectedCount() {
+    const selected = selectedForExport.size;
+    receiptCount.textContent = selected ? `${countText} · ${selected} selected` : countText;
+  }
+  updateSelectedCount();
+  exportButton.disabled = !exportable.length;
   if (!shown.length) {
     if (filter === 'trash' && !total) {
       list.append(emptyState('Trash is empty.', 'Receipts you move to Trash appear here.'));
@@ -79,7 +94,27 @@ function renderReceipts() {
     }
     return;
   }
-  shown.forEach(receipt => list.append(receiptRow(receipt, true)));
+  for (const receipt of shown) {
+    const entry = document.createElement('div');
+    entry.className = 'receipt-list-entry';
+    if (canExport(receipt)) {
+      const pick = document.createElement('label');
+      pick.className = 'receipt-export-pick';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = selectedForExport.has(receipt.id);
+      box.setAttribute('aria-label', `Select ${receipt.merchant || 'receipt'} · ${receiptDate(receipt)} · ${money(receipt.total_cents)}`);
+      box.addEventListener('change', () => {
+        if (box.checked) selectedForExport.add(receipt.id);
+        else selectedForExport.delete(receipt.id);
+        updateSelectedCount();
+      });
+      pick.append(box);
+      entry.append(pick);
+    }
+    entry.append(receiptRow(receipt, true));
+    list.append(entry);
+  }
 }
 
 async function loadReceipts() {
@@ -97,6 +132,10 @@ function readFile(file) {
 
 
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
+exportButton.addEventListener('click', () => openReceiptExport(exportButton, {
+  ids: [...selectedForExport],
+  confirmedCount: receipts.filter(canExport).length,
+}));
 for (const button of receiptFilters) {
   button.addEventListener('click', () => {
     for (const filter of receiptFilters) {

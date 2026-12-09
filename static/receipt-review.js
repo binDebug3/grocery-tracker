@@ -1,4 +1,5 @@
 import {openReceiptImage} from './receipt-image.js';
+import {openReceiptExport} from './receipt-export.js';
 import {markBatchReceiptReviewed, receipts} from './receipt-list.js';
 import {activeAccount, activeTracker} from './settings.js';
 import {purchases} from './insights.js';
@@ -8,6 +9,7 @@ import {
 } from './app.js';
 
 let currentReceipt = null;
+const comparisonDownload = document.querySelector('#download-receipt-comparison');
 let reviewPollTimer = null;
 let reviewFormDirty = false;
 let manualReview = false;
@@ -955,6 +957,7 @@ async function openReceipt(id, fromHistory = false) {
     document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
     updateConfirmButton();
     document.querySelector('#save-draft').hidden = receipt.status === 'confirmed' || !!receipt.deleted_at;
+    comparisonDownload.hidden = receipt.status !== 'confirmed' || !!receipt.deleted_at;
     document.querySelector('#trash-receipt').hidden = !!receipt.deleted_at;
     document.querySelector('#restore-receipt').hidden = !receipt.deleted_at;
     if (!restored) document.querySelector('#draft-status').textContent = '';
@@ -1001,6 +1004,9 @@ document.querySelector('#undo-item-removal').addEventListener('click', () => {
   (toggle.offsetWidth ? toggle : editor.querySelector('.item-name input')).focus({preventScroll: true});
 });
 document.querySelector('#floating-receipt').addEventListener('click', event => openReceiptImage(event.currentTarget));
+comparisonDownload.addEventListener('click', () => openReceiptExport(comparisonDownload, {
+  ids: [currentReceipt.id], confirmedCount: 1, single: true,
+}));
 document.querySelector('#add-item').addEventListener('click', () => addReviewItem('top'));
 document.querySelector('#add-item-bottom').addEventListener('click', () => addReviewItem('bottom'));
 document.querySelector('#manual-review').addEventListener('click', () => {
