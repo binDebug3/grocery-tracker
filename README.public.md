@@ -12,7 +12,7 @@ build a spending history together.
 
 ## Try it locally
 
-From this directory, run `python -m grocery_tracker.app` with Python 3.13 and open
+From this directory, run `uv run --locked --no-dev -m grocery_tracker.app` and open
 `http://127.0.0.1:8765`. The loopback preview supports photo uploads and
 manual review. Set `GROCERY_DATA_DIR` to choose where SQLite and photos are
 stored. Use the container setup for network access and automatic parsing.

@@ -1749,9 +1749,10 @@ def test_category_history_recovers_missing_code_and_store_punctuation(
         assert store.save_review(
             connection, receipt_id, {**payload, "items": [uncategorized]}
         )
-        assert item_rules.category_for_item(
-            connection, "SMITH’S", "", "BABY CARROTS"
-        ) == "Vegetables"
+        assert (
+            item_rules.category_for_item(connection, "SMITH’S", "", "BABY CARROTS")
+            == "Vegetables"
+        )
         assert (
             item_rules.category_for_item(connection, "Other store", "", "BABY CARROTS")
             is None
@@ -1914,10 +1915,27 @@ def test_smiths_recovery_keeps_order_prices_and_learned_categories(
         Isolated database directory.
     """
     rows = [
-        "Smith's", "PRSL GNOCCHI", "1.99 B", "SMITH RF MILK", "2.49 8",
-        "UT", "ZUCCHINI", "1.61 B", "CELERY 14998",
-        "KRO PEPPERS TRI", "3.9", "B", "BARS BCON", "FV", "398",
-        "KRO CARROTS", "2.29", "TAX", "0.20", "**** BALANCE", "15.75",
+        "Smith's",
+        "PRSL GNOCCHI",
+        "1.99 B",
+        "SMITH RF MILK",
+        "2.49 8",
+        "UT",
+        "ZUCCHINI",
+        "1.61 B",
+        "CELERY 14998",
+        "KRO PEPPERS TRI",
+        "3.9",
+        "B",
+        "BARS BCON",
+        "FV",
+        "398",
+        "KRO CARROTS",
+        "2.29",
+        "TAX",
+        "0.20",
+        "**** BALANCE",
+        "15.75",
     ]
     with store.connect(tmp_path) as connection:
         tracker = store.DEFAULT_TRACKER

@@ -1,0 +1,100 @@
+name: CI and container releases
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.26"
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Type check
+        run: uv run --locked mypy .
+      - name: Test Python
+        run: uv run --locked pytest
+      - name: Test frontend
+        run: node tests/frontend_grocery_forecast.cjs
+
+  containers:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read image names and version
+        id: images
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag must match pyproject.toml (v$version)." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "prefix=ghcr.io/$repository" >> "$GITHUB_OUTPUT"
+      - name: Validate Compose files
+        run: |
+          docker compose --env-file .env.example config -q
+          docker compose --env-file .env.example -f compose.yml -f compose.release.yml config -q
+      - name: Build and smoke-test the containers
+        env:
+          IMAGE_PREFIX: ${{ steps.images.outputs.prefix }}
+          VERSION: ${{ steps.images.outputs.version }}
+        run: |
+          options=(
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.version=$VERSION"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          )
+          docker build "${options[@]}" --target app -t "$IMAGE_PREFIX:$VERSION" .
+          docker build "${options[@]}" --target worker -t "$IMAGE_PREFIX-worker:$VERSION" .
+          docker build "${options[@]}" -f Dockerfile.proxy -t "$IMAGE_PREFIX-proxy:$VERSION" .
+          docker run --rm --entrypoint python "$IMAGE_PREFIX:$VERSION" -c \
+            'from grocery_tracker.app import DATA_DIR, STATIC_DIR; assert (STATIC_DIR / "index.html").is_file(); (DATA_DIR / "probe").touch()'
+          docker run --rm --entrypoint python "$IMAGE_PREFIX-worker:$VERSION" -c \
+            'import grocery_tracker.worker; from rapidocr import RapidOCR; RapidOCR()'
+          docker run --rm --entrypoint /usr/local/bin/busybox "$IMAGE_PREFIX-proxy:$VERSION" true
+      - name: Publish tagged images
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_PREFIX: ${{ steps.images.outputs.prefix }}
+          VERSION: ${{ steps.images.outputs.version }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE_PREFIX:$VERSION"
+          docker push "$IMAGE_PREFIX-worker:$VERSION"
+          docker push "$IMAGE_PREFIX-proxy:$VERSION"
+      - name: Publish the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_PREFIX: ${{ steps.images.outputs.prefix }}
+          VERSION: ${{ steps.images.outputs.version }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --notes "Docker images (linux/amd64): $IMAGE_PREFIX:$VERSION, $IMAGE_PREFIX-worker:$VERSION, and $IMAGE_PREFIX-proxy:$VERSION."
+          fi

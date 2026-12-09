@@ -62,9 +62,7 @@ def test_receipt_comparison_exports(
         review = {
             "merchant": "Smith's",
             "total_cents": 249,
-            "items": [
-                {"name": "Whole milk", "category": "Dairy", "price_cents": 249}
-            ],
+            "items": [{"name": "Whole milk", "category": "Dairy", "price_cents": 249}],
         }
         assert store.save_review(connection, receipt_id, review)
         legacy = store.create_receipt(connection, "images/missing.jpg", None)
@@ -118,9 +116,7 @@ def test_receipt_comparison_exports(
     assert comparison["ocr_text"] == "\n".join(ocr)
     assert "receipt_photo" not in comparison
 
-    headers, data = request(
-        {"receipt_ids": [receipt_id], "include_photos": True}
-    )
+    headers, data = request({"receipt_ids": [receipt_id], "include_photos": True})
     assert b'attachment; filename="receipt-comparisons.zip"' in headers
     with ZipFile(BytesIO(data)) as archive:
         assert archive.read("receipt-0001/receipt.jpg") == b"original photo"

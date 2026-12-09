@@ -1,6 +1,7 @@
 *
-!requirements.txt
-!requirements-ocr.txt
+!pyproject.toml
+!uv.lock
+!README.md
 !grocery_tracker/
 !grocery_tracker/**
 grocery_tracker/**/__pycache__/

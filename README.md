@@ -10,6 +10,8 @@ you paid for repeat purchases.
 [Try the local preview](#run-locally) ·
 [Frequently asked questions](#frequently-asked-questions)
 
+[![Get Docker images for v0.5.1](https://img.shields.io/badge/Docker-v0.5.1-2496ED?logo=docker)](https://github.com/binDebug3/grocery-tracker/releases/tag/v0.5.1)
+
 ![Grocery Tracker demo showing a receipt upload, side-by-side OCR review, an item-name correction, and the confirmed receipt](docs/images/receipt-review.gif)
 
 *Review extracted items against the original receipt photo before confirming a
@@ -18,17 +20,19 @@ purchase. This demo uses a sample receipt.*
 ## Self-host with Docker Compose
 
 For shared access and automatic receipt OCR, you'll need Docker Compose, an
-HTTPS reverse proxy, and an OpenID Connect (OIDC) provider. Compose builds the
-app and OCR worker from the checkout and runs them alongside OAuth2 Proxy,
-Temporal, and PostgreSQL.
+HTTPS reverse proxy, and an OpenID Connect (OIDC) provider. The stack runs the
+app and OCR worker alongside OAuth2 Proxy, Temporal, and PostgreSQL.
 
-1. Register your app's HTTPS callback and configure the
+1. Open the Docker release above and download the source archive for that
+   version. It contains the Compose files and environment template.
+2. Register your app's HTTPS callback and configure the
    [OIDC provider and environment](COMMANDS.md#configure-oidc-for-a-fresh-installation).
-2. Follow the [startup and verification steps](COMMANDS.md#start-and-verify)
-   to validate your configuration and start the stack.
-3. Sign in, upload a test receipt, review and confirm it, then open **Insights**
+3. Follow the [versioned image setup](COMMANDS.md#run-a-versioned-release)
+   to pull the images and start the stack.
+4. Sign in, upload a test receipt, review and confirm it, then open **Insights**
    to see the purchase in your spending history.
 
+To build from a checkout, follow the [source setup](COMMANDS.md#start-and-verify).
 See the [backup and rollback instructions](COMMANDS.md#backup-and-rollback)
 before upgrading.
 
@@ -67,18 +71,20 @@ See [provider setup](COMMANDS.md#configure-optional-ai-receipt-checks).
 
 ## Run locally
 
-From this directory, run `python -m grocery_tracker.app` and open
-`http://127.0.0.1:8765`.
-Use the same Python 3.13 version as the container for development. This
-loopback preview supports upload and manual review without authentication.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
+`uv run --locked --no-dev -m grocery_tracker.app` from the repository root and
+open `http://127.0.0.1:8765`. uv uses Python 3.13, the same minor version as the
+container. This loopback preview supports upload and manual review without
+authentication.
 Set `GROCERY_DATA_DIR` to keep development data outside the checkout.
 
-For OCR, install both requirements files and start a local Temporal
-development server on `127.0.0.1:7233`. Run `python -m grocery_tracker.worker`
+For OCR, start a local Temporal development server on `127.0.0.1:7233`.
+Run `uv run --locked --group ocr rapidocr download_models`, then run
+`uv run --locked --group ocr -m grocery_tracker.worker`
 and start the web app with:
 
 ```sh
-GROCERY_TEMPORAL_ADDRESS=127.0.0.1:7233 python -m grocery_tracker.app
+GROCERY_TEMPORAL_ADDRESS=127.0.0.1:7233 uv run --locked --group ocr -m grocery_tracker.app
 ```
 
 ## Frequently asked questions
@@ -146,11 +152,14 @@ The worker build downloads the OCR models.
 
 ## Tests
 
-From the repository root, install the test dependencies and run the Python suite.
+From the repository root, use uv to run the same checks as CI.
 
 ```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest
+uv sync --locked
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked mypy .
+uv run --locked pytest
 ```
 
 Run the offline forecast regression with

@@ -25,6 +25,36 @@ Run these commands from the Grocery repository root.
    Upload a test receipt and confirm it reaches OCR review. Check that an
    unassigned account cannot access that receipt or its photo.
 
+## Run a versioned release
+
+Use the files from the [GitHub release](https://github.com/binDebug3/grocery-tracker/releases)
+you want to run. The release images target Linux x86-64. Use a current
+Docker Compose v2 release with support for the `!reset` tag. Configure
+OIDC and `.env` as above, then pull and start the prebuilt images.
+
+```sh
+docker compose -f compose.yml -f compose.release.yml config -q
+docker compose -f compose.yml -f compose.release.yml pull
+docker compose -f compose.yml -f compose.release.yml up -d --no-build
+docker compose -f compose.yml -f compose.release.yml ps
+```
+
+The override defaults to the version associated with the release files. Before
+upgrading, back up your data and review the target release notes. If the
+packages are private, sign in to GHCR with an account that has package read
+access before pulling.
+
+## Cut a container release
+
+Set the release version in `pyproject.toml`, `compose.release.yml`, and the
+Docker release link in `README.md`. Run
+`uv lock` and include the updated lockfile with the version change. After the
+changes are on `main`, push a matching tag such as `v0.5.1`. GitHub Actions
+runs the checks, builds and smoke-tests all three containers, then pushes
+versioned GHCR images and creates the GitHub release. Set the visibility of
+all three packages in GitHub Packages to allow anonymous pulls when the
+images are ready to share.
+
 ## Backup and rollback
 
 Archive the `grocery_data` volume and dump both Temporal databases
@@ -35,7 +65,7 @@ change, check compatibility and preserve a snapshot of any new writes.
 
 ## Refresh the product catalog
 
-Run `python -m grocery_tracker.data.import_grocery_catalog --help` from the
+Run `uv run --locked --no-dev -m grocery_tracker.data.import_grocery_catalog --help` from the
 repository root for the importer inputs. Pass the Grocery data volume as
 `--data-dir` and an Open Food Facts CSV archive, USDA Branded CSV ZIP, or both.
 Store the archives outside Git and back up the data volume first. The

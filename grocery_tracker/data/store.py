@@ -393,8 +393,14 @@ def receipt_comparisons(
             corrected = {
                 field: row[field]
                 for field in (
-                    "merchant", "purchased_at", "street", "city", "state",
-                    "zip_code", "tax_cents", "total_cents",
+                    "merchant",
+                    "purchased_at",
+                    "street",
+                    "city",
+                    "state",
+                    "zip_code",
+                    "tax_cents",
+                    "total_cents",
                 )
             }
             corrected["items"] = [
@@ -408,21 +414,24 @@ def receipt_comparisons(
         else:
             corrected = json.loads(row["final_review_json"])
         lines = json.loads(row["lines_json"]) if row["lines_json"] else None
-        yield {
-            "receipt_id": row["id"],
-            "parser_version": row["parser_version"],
-            "original_parse": (
-                json.loads(row["initial_parse_json"])
-                if row["initial_parse_json"] is not None
-                else None
-            ),
-            "corrected_receipt": corrected,
-            "ocr_text": (
-                "\n".join(str(line.get("text", "")) for line in lines)
-                if lines is not None
-                else None
-            ),
-        }, row["receipt_image"]
+        yield (
+            {
+                "receipt_id": row["id"],
+                "parser_version": row["parser_version"],
+                "original_parse": (
+                    json.loads(row["initial_parse_json"])
+                    if row["initial_parse_json"] is not None
+                    else None
+                ),
+                "corrected_receipt": corrected,
+                "ocr_text": (
+                    "\n".join(str(line.get("text", "")) for line in lines)
+                    if lines is not None
+                    else None
+                ),
+            },
+            row["receipt_image"],
+        )
 
 
 def list_uploaded_receipt_ids(connection: sqlite3.Connection) -> list[str]:

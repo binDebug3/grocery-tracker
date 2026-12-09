@@ -91,9 +91,7 @@ def download_receipt_comparisons(
                         comparison["receipt_photo"] = None
                         if photo.parent == images and photo.is_file():
                             member = f"receipt{photo.suffix}"
-                            archive.write(
-                                photo, f"{folder}/{member}", ZIP_STORED
-                            )
+                            archive.write(photo, f"{folder}/{member}", ZIP_STORED)
                             comparison["receipt_photo"] = member
                     archive.writestr(
                         f"{folder}/comparison.json",
@@ -112,9 +110,7 @@ def download_receipt_comparisons(
                 {"error": "One or more confirmed receipts are unavailable"},
             )
             return
-        _send_download(
-            handler, body, "receipt-comparisons.zip", "application/zip"
-        )
+        _send_download(handler, body, "receipt-comparisons.zip", "application/zip")
 
 
 def _send_download(
@@ -141,9 +137,7 @@ def _send_download(
     handler.send_response(HTTPStatus.OK)
     handler.send_header("Content-Type", content_type)
     handler.send_header("Content-Length", str(length))
-    handler.send_header(
-        "Content-Disposition", f'attachment; filename="{filename}"'
-    )
+    handler.send_header("Content-Disposition", f'attachment; filename="{filename}"')
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.end_headers()
