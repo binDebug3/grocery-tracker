@@ -37,7 +37,9 @@ function openReceiptImage(trigger) {
   openImage(document.querySelector('#receipt-image').src, 'Enlarged receipt', trigger);
 }
 function touchDistance(touches) { return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY); }
-document.querySelector('#receipt-image-button').addEventListener('click', event => openReceiptImage(event.currentTarget));
+for (const selector of ['#receipt-image-button', '#receipt-photo-shortcut']) {
+  document.querySelector(selector).addEventListener('click', event => openReceiptImage(event.currentTarget));
+}
 document.querySelector('#groceries-image-button').addEventListener('click', () => openImage(document.querySelector('#groceries-image').src, 'Enlarged groceries'));
 document.querySelector('#close-image').addEventListener('click', () => imageDialog.close());
 imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
@@ -87,4 +89,4 @@ imageDialog.addEventListener('keydown', event => {
   if (event.key === '-') scaleViewer(viewerScale / 1.25);
 });
 
-export {imageDialog, openImage, openReceiptImage};
+export {imageDialog, openImage};

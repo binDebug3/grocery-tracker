@@ -1,4 +1,3 @@
-import {openReceiptImage} from './receipt-image.js';
 import {openReceiptExport} from './receipt-export.js';
 import {markBatchReceiptReviewed, receipts} from './receipt-list.js';
 import {activeAccount, activeTracker} from './settings.js';
@@ -950,7 +949,7 @@ async function openReceipt(id, fromHistory = false) {
     form.elements.tax.value = receipt.tax_cents == null ? '' : (receipt.tax_cents / 100).toFixed(2);
     const original = document.querySelector('#receipt-image');
     document.querySelector('#receipt-photos').hidden = !receipt.receipt_image;
-    document.querySelector('#floating-receipt').hidden = !receipt.receipt_image;
+    document.querySelector('#receipt-photo-shortcut').hidden = !receipt.receipt_image;
     if (receipt.receipt_image) original.src = `/${receipt.receipt_image}?tracker=${encodeURIComponent(activeTracker.id)}`;
     else original.removeAttribute('src');
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
@@ -1013,7 +1012,6 @@ document.querySelector('#undo-item-removal').addEventListener('click', () => {
   const toggle = editor.querySelector('.item-disclosure');
   (toggle.offsetWidth ? toggle : editor.querySelector('.item-name input')).focus({preventScroll: true});
 });
-document.querySelector('#floating-receipt').addEventListener('click', event => openReceiptImage(event.currentTarget));
 comparisonDownload.addEventListener('click', () => openReceiptExport(comparisonDownload, {
   ids: [currentReceipt.id], confirmedCount: 1, single: true,
 }));

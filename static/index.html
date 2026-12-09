@@ -69,10 +69,11 @@
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
-        <button type="button" class="secondary-button" id="floating-receipt" aria-label="View receipt" title="View receipt">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" id="receipt-photo-shortcut" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 3l2 1.5L9.5 3 12 4.5 14.5 3 17 4.5 19 3v18l-2-1.5-2.5 1.5-2.5-1.5L9.5 21 7 19.5 5 21zM9 9h6m-6 4h6"/>
           </svg>
+          View receipt photo
         </button>
         <div id="processing-banner" class="processing-banner" role="status" hidden></div>
         <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
@@ -91,7 +92,7 @@
           <button type="button" class="plain-link" id="keep-duplicate-inline">Keep both</button>
         </section>
         <div class="review-layout">
-          <div class="photo-column" id="receipt-photos"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
+          <div class="photo-column" id="receipt-photos"><div class="photo-head"><strong>Original receipt</strong><span>Click or tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt photo"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
           <form id="review-form" class="review-form">
             <div class="panel-head"><h3>Purchase details</h3><button type="button" class="secondary-button" id="save-draft">Save draft</button><span id="draft-status" role="status"></span></div>
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>

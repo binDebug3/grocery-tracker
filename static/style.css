@@ -2323,6 +2323,7 @@ dialog p {
   font-size: 14px;
   color: var(--page-text);
 }
+#receipt-export .export-photos[hidden] { display: none; }
 #receipt-export input, #receipt-list .receipt-export-pick input {
   width: 17px;
   min-height: 17px;
@@ -2443,21 +2444,43 @@ dialog p {
 .item-list-tools, .item-disclosure, .item-name-preview, .item-measured,
 .item-remove-text { display: none; }
 .item-name-label { width: 100%; }
-#floating-receipt {
-  position: fixed;
-  z-index: 4;
-  inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  box-shadow: 0 3px 14px #0003;
+#receipt-photo-shortcut { display: none; }
+
+@media (max-width: 999px) {
+  #review-view:has(#receipt-photo-shortcut:not([hidden])) { padding-bottom: 52px; }
+  #receipt-photo-shortcut:not([hidden]) {
+    position: fixed;
+    z-index: 4;
+    inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid light-dark(#467552, #a6d3ad);
+    border-radius: 24px;
+    background: light-dark(#f2f8ef, #203a2a);
+    color: light-dark(#234e33, #e0f4df);
+    box-shadow: 0 2px 8px #0002;
+    font-weight: 650;
+  }
+  #receipt-photo-shortcut:active {
+    background: light-dark(#dcefd7, #385542);
+  }
+  #review-view:has(#receipt-photo-shortcut:not([hidden])) .item-removal {
+    bottom: 68px;
+  }
+}
+
+@media (hover: hover) {
+  #receipt-photo-shortcut:hover {
+    background: light-dark(#e5f1e1, #304c38);
+  }
 }
 .item-removal {
   position: fixed;
   z-index: 4;
-  inset: auto 72px 16px auto;
+  inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2471,8 +2494,11 @@ dialog p {
 .item-removal button { min-height: 40px; }
 
 @media (max-width: 850px) {
-  #floating-receipt, .item-removal {
+  #receipt-photo-shortcut:not([hidden]), .item-removal {
     bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+  #review-view:has(#receipt-photo-shortcut:not([hidden])) .item-removal {
+    bottom: calc(126px + env(safe-area-inset-bottom));
   }
 }
 
@@ -2594,4 +2620,3 @@ dialog p {
 #review-view .review-layout:has(#receipt-photos[hidden]) {
   grid-template-columns: minmax(0, 1fr);
 }
-#floating-receipt[hidden] { display: none; }
