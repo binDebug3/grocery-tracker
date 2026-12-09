@@ -1,12 +1,13 @@
-"""Download confirmed receipt comparisons for the authorized tracker."""
+"""Download confirmed purchases and receipt comparisons for the authorized tracker."""
 
 from __future__ import annotations
 
+import csv
 import json
 import sqlite3
 from contextlib import ExitStack, closing
 from http import HTTPStatus
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryFile
@@ -17,6 +18,122 @@ from grocery_tracker.data import store
 
 if TYPE_CHECKING:
     from grocery_tracker.app import GroceryHandler
+
+
+def _selected_receipts(payload: dict[str, Any]) -> list[str] | None:
+    """Read an explicit list of receipt IDs or the all-receipts selection.
+
+    Parameters
+    ----------
+    payload : dict
+        Download options.
+
+    Returns
+    -------
+    list of str or None
+        Unique selected IDs, or None for all confirmed receipts.
+    """
+    ids = payload.get("receipt_ids")
+    if "receipt_ids" not in payload or (
+        ids is not None
+        and (
+            not isinstance(ids, list)
+            or not ids
+            or any(not isinstance(value, str) or not value for value in ids)
+        )
+    ):
+        raise ValueError("Select receipts or request all confirmed receipts")
+    return list(dict.fromkeys(ids)) if ids is not None else None
+
+
+def _spreadsheet_text(value: str) -> str:
+    """Keep user-entered text from being evaluated as a formula.
+
+    Parameters
+    ----------
+    value : str
+        Text from a confirmed purchase.
+
+    Returns
+    -------
+    str
+        Spreadsheet-safe text.
+    """
+    if value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(
+        ("=", "+", "-", "@")
+    ):
+        return "'" + value
+    return value
+
+
+def download_purchase_history(
+    handler: GroceryHandler,
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    payload: dict[str, Any],
+) -> None:
+    """Send a flat CSV of confirmed purchase lines.
+
+    Parameters
+    ----------
+    handler : GroceryHandler
+        Active HTTP request handler.
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker.
+    payload : dict
+        Explicit receipt selection.
+    """
+    selected = _selected_receipts(payload)
+    connection.execute("BEGIN")
+    purchases = store.list_insight_purchases(connection, tracker_id, selected)
+    connection.commit()
+    if selected is not None and len(purchases) != len(selected):
+        handler.send_json(
+            HTTPStatus.NOT_FOUND,
+            {"error": "One or more confirmed receipts are unavailable"},
+        )
+        return
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(
+        (
+            "receipt_id",
+            "purchase_date",
+            "store",
+            "item",
+            "category",
+            "quantity",
+            "unit",
+            "amount_paid",
+            "normalized_price",
+            "normalized_basis",
+        )
+    )
+    for purchase in purchases:
+        for item in purchase["items"]:
+            amount = item["comparison_quantity"]
+            price = item["price_cents"] / 100
+            quantity = item["quantity"]
+            if amount is None:
+                quantity = _spreadsheet_text(quantity)
+            writer.writerow(
+                (
+                    purchase["id"],
+                    _spreadsheet_text(purchase["purchased_at"]),
+                    _spreadsheet_text(purchase["merchant"]),
+                    _spreadsheet_text(item["name"]),
+                    _spreadsheet_text(item["category"]),
+                    quantity,
+                    _spreadsheet_text(item["unit"]),
+                    f"{price:.2f}",
+                    f"{price / amount:.2f}" if amount else "",
+                    _spreadsheet_text(item["comparison_unit"]) if amount else "",
+                )
+            )
+    with BytesIO(output.getvalue().encode("utf-8")) as body:
+        _send_download(handler, body, "purchase-history.csv", "text/csv; charset=utf-8")
 
 
 def download_receipt_comparisons(
@@ -41,17 +158,7 @@ def download_receipt_comparisons(
     payload : dict
         Explicit receipt selection and download options.
     """
-    ids = payload.get("receipt_ids")
-    if "receipt_ids" not in payload or (
-        ids is not None
-        and (
-            not isinstance(ids, list)
-            or not ids
-            or any(not isinstance(value, str) or not value for value in ids)
-        )
-    ):
-        raise ValueError("Select receipts or request all confirmed receipts")
-    selected = list(dict.fromkeys(ids)) if ids is not None else None
+    selected = _selected_receipts(payload)
     photos = payload.get("include_photos", False)
     single = payload.get("single", False)
     if not isinstance(photos, bool) or not isinstance(single, bool):
@@ -126,7 +233,7 @@ def _send_download(
     handler : GroceryHandler
         Active HTTP request handler.
     body : BinaryIO
-        Complete JSON or ZIP response body.
+        Complete download response body.
     filename : str
         Suggested attachment name.
     content_type : str

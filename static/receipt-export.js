@@ -12,17 +12,19 @@ let pending;
 function updateDownload() {
   if (pending) return;
   const count = scope.value === 'selected' ? settings.ids.length : settings.confirmedCount;
-  const format = settings.single && !photos.checked ? 'JSON' : 'ZIP';
+  const format = settings.csv ? 'CSV' : settings.single && !photos.checked ? 'JSON' : 'ZIP';
   submit.textContent = settings.single ? `Download comparison (${format})`
+    : settings.csv ? 'Download purchase history (CSV)'
     : `Download ${count} ${count === 1 ? 'comparison' : 'comparisons'} (${format})`;
 }
 
-export function openReceiptExport(trigger, {ids, confirmedCount, single = false}) {
+export function openReceiptExport(trigger, {ids, confirmedCount, single = false, csv = false}) {
   pending?.abort();
   pending = null;
-  settings = {trigger, ids, confirmedCount, single, tracker: activeTracker.id};
+  settings = {trigger, ids, confirmedCount, single, csv, tracker: activeTracker.id};
   form.querySelector('#receipt-export-title').textContent = single
-    ? 'Download comparison' : 'Export comparisons';
+    ? 'Download comparison' : csv ? 'Export purchase CSV' : 'Export comparisons';
+  photos.closest('label').hidden = csv;
   form.querySelector('#receipt-export-scope').hidden = single;
   form.querySelector('#export-selected-label').textContent = `Selected receipts (${ids.length})`;
   form.querySelector('#export-all-label').textContent = `All confirmed receipts (${confirmedCount})`;
@@ -47,7 +49,7 @@ dialog.addEventListener('close', () => {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (pending) return;
-  const {ids, single, tracker} = settings;
+  const {ids, single, csv, tracker} = settings;
   const includePhotos = photos.checked;
   const receiptIds = single || scope.value === 'selected' ? ids : null;
   const controller = new AbortController();
@@ -55,7 +57,8 @@ form.addEventListener('submit', async event => {
   submit.disabled = photos.disabled = scope[0].disabled = scope[1].disabled = true;
   status.textContent = 'Preparing download…';
   try {
-    const response = await fetch(`/api/receipt-comparisons?tracker=${encodeURIComponent(tracker)}`, {
+    const endpoint = csv ? 'purchase-history' : 'receipt-comparisons';
+    const response = await fetch(`/api/${endpoint}?tracker=${encodeURIComponent(tracker)}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       signal: controller.signal,
@@ -74,7 +77,7 @@ form.addEventListener('submit', async event => {
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
-    link.download = single && !includePhotos ? 'receipt-comparison.json' : 'receipt-comparisons.zip';
+    link.download = csv ? 'purchase-history.csv' : single && !includePhotos ? 'receipt-comparison.json' : 'receipt-comparisons.zip';
     document.body.append(link);
     link.click();
     link.remove();

@@ -2201,8 +2201,8 @@ dialog p {
 .receipt-search-tools .search-field {
   width: min(100%, 340px);
 }
-#export-receipt-comparisons { min-height: 43px; }
-#export-receipt-comparisons:disabled { opacity: .6; cursor: default; }
+.receipt-search-tools > button { min-height: 43px; }
+.receipt-search-tools > button:disabled { opacity: .6; cursor: default; }
 .receipt-filters {
   grid-area: filters;
   display: flex;
@@ -2304,7 +2304,7 @@ dialog p {
     grid-template-areas: "search search" "filters filters" "count trash";
   }
   .receipt-search-tools .search-field { width: auto; flex: 1 1 155px; }
-  .receipt-search-tools .search-field input, #export-receipt-comparisons,
+  .receipt-search-tools .search-field input, .receipt-search-tools > button,
   .receipt-list-controls [data-receipt-filter] { min-height: 44px; }
   .receipt-list-controls .receipt-trash-filter { border-bottom: 0; }
   #receipt-count { margin: 0; }
@@ -2315,7 +2315,7 @@ dialog p {
 #receipt-export .dialog-head h2 { margin: 0; }
 #receipt-export-scope { margin: 0; padding: 0; border: 0; }
 #receipt-export-scope legend { font-weight: 650; }
-#receipt-export-scope label, #receipt-export .export-photos {
+#receipt-export-scope label, #receipt-export .export-photos:not([hidden]) {
   display: flex;
   align-items: center;
   gap: 8px;

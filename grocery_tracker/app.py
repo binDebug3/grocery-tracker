@@ -26,7 +26,10 @@ from grocery_tracker.web.ai_requests import (
     review_with_ai,
     suggest_merges_with_ai,
 )
-from grocery_tracker.web.receipt_exports import download_receipt_comparisons
+from grocery_tracker.web.receipt_exports import (
+    download_purchase_history,
+    download_receipt_comparisons,
+)
 from grocery_tracker.web.tracker_requests import manage_trackers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -370,6 +373,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     return
                 tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
+                    return
+                if path == "/api/purchase-history":
+                    download_purchase_history(self, connection, tracker_id, payload)
                     return
                 if path == "/api/receipt-comparisons":
                     download_receipt_comparisons(

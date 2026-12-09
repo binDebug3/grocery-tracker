@@ -485,7 +485,9 @@ def comparison_amount(quantity: str, unit: str) -> tuple[float | None, str]:
 
 
 def list_insight_purchases(
-    connection: sqlite3.Connection, tracker_id: str = DEFAULT_TRACKER
+    connection: sqlite3.Connection,
+    tracker_id: str = DEFAULT_TRACKER,
+    receipt_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Read confirmed purchases and lines for local analytics views.
 
@@ -497,16 +499,21 @@ def list_insight_purchases(
     tracker_id : str
         Tracker whose data is being read or written.
 
+    receipt_ids : list of str or None
+        Optional confirmed receipt selection.
+
     Returns
     -------
     list[dict[str, Any]]
         Confirmed purchases with their saved item lines.
     """
+    selected = json.dumps(receipt_ids) if receipt_ids is not None else None
     purchases = connection.execute(
         "SELECT id, merchant, purchased_at, city, state, total_cents "
         "FROM receipts WHERE status = 'confirmed' AND deleted_at IS NULL "
-        "AND tracker_id = ? ORDER BY purchased_at DESC, id DESC",
-        (tracker_id,),
+        "AND tracker_id = ? AND (? IS NULL OR id IN (SELECT value FROM json_each(?))) "
+        "ORDER BY purchased_at DESC, id DESC",
+        (tracker_id, selected, selected),
     ).fetchall()
     result = []
     for purchase in purchases:

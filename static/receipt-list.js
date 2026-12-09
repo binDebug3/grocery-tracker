@@ -6,6 +6,7 @@ import {currentReceipt, openReceipt, receiptOpenVersion} from './receipt-review.
 let receipts = [];
 const selectedForExport = new Set();
 const exportButton = document.querySelector('#export-receipt-comparisons');
+const csvButton = document.querySelector('#export-purchase-history');
 const canExport = receipt => receipt.status === 'confirmed' && !receipt.deleted_at;
 
 const selectedPhotos = {receipt: [], groceries: []};
@@ -83,7 +84,7 @@ function renderReceipts() {
     receiptCount.textContent = selected ? `${countText} · ${selected} selected` : countText;
   }
   updateSelectedCount();
-  exportButton.disabled = !exportable.length;
+  csvButton.disabled = exportButton.disabled = !exportable.length;
   if (!shown.length) {
     if (filter === 'trash' && !total) {
       list.append(emptyState('Trash is empty.', 'Receipts you move to Trash appear here.'));
@@ -135,6 +136,11 @@ document.querySelector('#receipt-search').addEventListener('input', renderReceip
 exportButton.addEventListener('click', () => openReceiptExport(exportButton, {
   ids: [...selectedForExport],
   confirmedCount: receipts.filter(canExport).length,
+}));
+csvButton.addEventListener('click', () => openReceiptExport(csvButton, {
+  ids: [...selectedForExport],
+  confirmedCount: receipts.filter(canExport).length,
+  csv: true,
 }));
 for (const button of receiptFilters) {
   button.addEventListener('click', () => {

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 from http.server import HTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -79,13 +80,17 @@ def test_receipt_comparison_exports(
         assert store.set_receipt_trashed(connection, trashed, True)
         draft = store.create_receipt(connection, photo, None)
 
-    def request(payload: dict[str, Any]) -> tuple[bytes, bytes]:
+    def request(
+        payload: dict[str, Any], endpoint: str = "receipt-comparisons"
+    ) -> tuple[bytes, bytes]:
         """Send a comparison request through the real HTTP handler.
 
         Parameters
         ----------
         payload : dict
             Receipt selection and optional photo preference.
+        endpoint : str
+            Download API resource.
 
         Returns
         -------
@@ -94,7 +99,7 @@ def test_receipt_comparison_exports(
         """
         body = json.dumps(payload).encode()
         incoming = (
-            "POST /api/receipt-comparisons?tracker=legacy HTTP/1.0\r\n"
+            f"POST /api/{endpoint}?tracker=legacy HTTP/1.0\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\n\r\n"
         ).encode() + body
@@ -145,6 +150,20 @@ def test_receipt_comparison_exports(
         assert b"404 Not Found" in headers
     headers, _ = request({"receipt_ids": []})
     assert b"400 Bad Request" in headers
+
+    headers, data = request({"receipt_ids": None}, "purchase-history")
+    assert b'attachment; filename="purchase-history.csv"' in headers
+    rows = list(csv.DictReader(StringIO(data.decode())))
+    assert {row["receipt_id"] for row in rows} == {receipt_id, legacy}
+    assert all(row["item"] == "Whole milk" for row in rows)
+    assert all(row["amount_paid"] == "2.49" for row in rows)
+    headers, data = request({"receipt_ids": [receipt_id]}, "purchase-history")
+    assert b"200 OK" in headers
+    assert [row["receipt_id"] for row in csv.DictReader(StringIO(data.decode()))] == [
+        receipt_id
+    ]
+    headers, _ = request({"receipt_ids": [foreign]}, "purchase-history")
+    assert b"404 Not Found" in headers
 
     failure = Mock(side_effect=OSError("Disk full"))
     monkeypatch.setattr(receipt_exports, "TemporaryFile", failure)
