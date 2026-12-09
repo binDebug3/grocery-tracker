@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import Path
@@ -78,22 +78,34 @@ def download_receipt_comparisons(
         return
 
     images = (data_dir / "images").resolve()
-    with closing(rows), TemporaryFile() as body:
+    with closing(rows), ExitStack() as archive_files:
         count = 0
-        with ZipFile(body, "w", compression=ZIP_DEFLATED) as archive:
-            for count, (comparison, relative_photo) in enumerate(rows, 1):
-                folder = f"receipt-{count:04d}"
-                if photos:
-                    photo = (data_dir / relative_photo).resolve()
-                    comparison["receipt_photo"] = None
-                    if photo.parent == images and photo.is_file():
-                        member = f"receipt{photo.suffix}"
-                        archive.write(photo, f"{folder}/{member}", ZIP_STORED)
-                        comparison["receipt_photo"] = member
-                archive.writestr(
-                    f"{folder}/comparison.json",
-                    json.dumps(comparison, ensure_ascii=False, indent=2),
-                )
+        try:
+            # The container root is read-only, so spool on its data volume.
+            body = archive_files.enter_context(TemporaryFile(dir=data_dir))
+            with ZipFile(body, "w", compression=ZIP_DEFLATED) as archive:
+                for count, (comparison, relative_photo) in enumerate(rows, 1):
+                    folder = f"receipt-{count:04d}"
+                    if photos:
+                        photo = (data_dir / relative_photo).resolve()
+                        comparison["receipt_photo"] = None
+                        if photo.parent == images and photo.is_file():
+                            member = f"receipt{photo.suffix}"
+                            archive.write(
+                                photo, f"{folder}/{member}", ZIP_STORED
+                            )
+                            comparison["receipt_photo"] = member
+                    archive.writestr(
+                        f"{folder}/comparison.json",
+                        json.dumps(comparison, ensure_ascii=False, indent=2),
+                    )
+        except OSError as error:
+            handler.log_error("Receipt comparison ZIP failed: %s", error)
+            handler.send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": "The server could not prepare the export archive."},
+            )
+            return
         if not count or (selected is not None and count != len(selected)):
             handler.send_json(
                 HTTPStatus.NOT_FOUND,

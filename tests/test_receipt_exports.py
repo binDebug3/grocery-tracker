@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from http.server import HTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 from grocery_tracker import app
 from grocery_tracker.data import store
 from grocery_tracker.receipts.receipt_parser import PARSER_VERSION
+from grocery_tracker.web import receipt_exports
 from grocery_tracker.web.accounts import Account, create_tracker
 
 
@@ -32,6 +34,7 @@ def test_receipt_comparison_exports(
     """
     monkeypatch.setattr(app, "DATA_DIR", tmp_path)
     monkeypatch.delenv("GROCERY_AUTH_PROXY", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "unavailable-temp"))
     image = tmp_path / "images" / "receipt.jpg"
     image.parent.mkdir()
     image.write_bytes(b"original photo")
@@ -146,3 +149,12 @@ def test_receipt_comparison_exports(
         assert b"404 Not Found" in headers
     headers, _ = request({"receipt_ids": []})
     assert b"400 Bad Request" in headers
+
+    failure = Mock(side_effect=OSError("Disk full"))
+    monkeypatch.setattr(receipt_exports, "TemporaryFile", failure)
+    headers, data = request({"receipt_ids": [receipt_id]})
+    failure.assert_called_once_with(dir=tmp_path)
+    assert b"500 Internal Server Error" in headers
+    assert json.loads(data)["error"] == (
+        "The server could not prepare the export archive."
+    )
