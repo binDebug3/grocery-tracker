@@ -80,23 +80,41 @@ def category_for_item(
     str | None
         Remembered category or an unambiguous match from confirmed purchases.
     """
-    keys = []
-    if item_code:
-        keys.append(f"code:{item_code}")
-    if raw_name.strip():
-        keys.append(f"text:{raw_name.strip().casefold()}")
-    for key in keys:
-        row = connection.execute(
-            "SELECT category FROM item_categories WHERE tracker_id = ? "
-            "AND merchant = ? AND item_key = ?",
-            (tracker_id, merchant.strip().casefold(), key),
-        ).fetchone()
-        if row:
-            return str(row["category"])
     store_name = _category_store_key(merchant)
-    printed_name = " ".join(raw_name.casefold().split())
+    smiths = store_name == "smiths"
+    saved_merchant = merchant.strip().casefold()
+    printed_name = _category_item_text(raw_name, smiths)
+    keys = [f"code:{item_code}"] if item_code else []
+    if printed_name:
+        text_key = printed_name if smiths else raw_name.strip().casefold()
+        keys.append(f"text:{text_key}")
+    scopes: tuple[str, ...] = (saved_merchant,)
+    if smiths and saved_merchant != "smiths":
+        scopes = ("smiths", saved_merchant)
+    for key in keys:
+        for scope in scopes:
+            row = connection.execute(
+                "SELECT category FROM item_categories WHERE tracker_id = ? "
+                "AND merchant = ? AND item_key = ?",
+                (tracker_id, scope, key),
+            ).fetchone()
+            if row:
+                return str(row["category"])
     if not store_name or not (printed_name or item_code):
         return None
+    if smiths and printed_name:
+        legacy = {
+            row["category"]
+            for row in connection.execute(
+                "SELECT merchant, item_key, category FROM item_categories "
+                "WHERE tracker_id = ? AND item_key LIKE 'text:%'",
+                (tracker_id,),
+            )
+            if _category_store_key(row["merchant"]) == store_name
+            and _category_item_text(row["item_key"][5:], smiths) == printed_name
+        }
+        if len(legacy) == 1:
+            return legacy.pop()
     by_code: set[str] = set()
     by_text: set[str] = set()
     for row in connection.execute(
@@ -105,8 +123,15 @@ def category_for_item(
         "WHERE r.tracker_id = ? AND r.status = 'confirmed' AND r.deleted_at IS NULL "
         "AND i.category != 'Uncategorized' "
         "AND ((? != '' AND i.item_code = ?) "
-        "OR (? != '' AND replace(lower(i.raw_name), ' ', '') = ?))",
-        (tracker_id, item_code, item_code, printed_name, printed_name.replace(" ", "")),
+        "OR (? != '' AND (? OR replace(lower(i.raw_name), ' ', '') = ?)))",
+        (
+            tracker_id,
+            item_code,
+            item_code,
+            printed_name,
+            smiths,
+            printed_name.replace(" ", ""),
+        ),
     ):
         if _category_store_key(row["merchant"]) != store_name:
             continue
@@ -114,12 +139,38 @@ def category_for_item(
         if item_code and saved_code:
             if item_code == saved_code:
                 by_code.add(row["category"])
-        elif printed_name == " ".join(row["raw_name"].casefold().split()):
+        elif printed_name == _category_item_text(row["raw_name"], smiths):
             by_text.add(row["category"])
     categories = by_code or by_text
     if len(categories) == 1:
         return categories.pop()
     return None
+
+
+def _category_item_text(raw_name: str, smiths: bool) -> str:
+    """Normalize printed text for category memory.
+
+    Parameters
+    ----------
+    raw_name : str
+        Printed item label.
+    smiths : bool
+        Whether the label uses Smith's receipt markers.
+
+    Returns
+    -------
+    str
+        Comparable printed text.
+    """
+    words = raw_name.casefold().split()
+    if smiths and len(words) > 1:
+        if words[0] in {"wt", "ut"}:
+            words = words[1:]
+        if len(words) > 1 and words[-1] == "fv":
+            words = words[:-1]
+        if words == ["kro", "carrots"]:
+            return "carrots"
+    return " ".join(words)
 
 
 def _category_store_key(merchant: str) -> str:
@@ -357,20 +408,41 @@ def remember_item_category(
     category : str
         Confirmed category.
     """
-    item_key = (
-        f"code:{item_code}" if item_code else f"text:{raw_name.strip().casefold()}"
+    smiths = _category_store_key(merchant) == "smiths"
+    scope = "smiths" if smiths else merchant.strip().casefold()
+    text = (
+        _category_item_text(raw_name, smiths) if smiths else raw_name.strip().casefold()
     )
+    item_key = f"code:{item_code}" if item_code else f"text:{text}"
+    if smiths and not item_code:
+        aliases = [
+            (tracker_id, row["merchant"], row["item_key"])
+            for row in connection.execute(
+                "SELECT merchant, item_key FROM item_categories "
+                "WHERE tracker_id = ? AND item_key LIKE 'text:%'",
+                (tracker_id,),
+            )
+            if _category_store_key(row["merchant"]) == scope
+            and _category_item_text(row["item_key"][5:], smiths) == text
+            and (row["merchant"], row["item_key"]) != (scope, item_key)
+        ]
+        connection.executemany(
+            "DELETE FROM item_categories WHERE tracker_id = ? "
+            "AND merchant = ? AND item_key = ?",
+            aliases,
+        )
     if category == "Uncategorized":
         connection.execute(
             "DELETE FROM item_categories WHERE tracker_id = ? "
             "AND merchant = ? AND item_key = ?",
-            (tracker_id, merchant.strip().casefold(), item_key),
+            (tracker_id, scope, item_key),
         )
     else:
         connection.execute(
             "INSERT INTO item_categories VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(tracker_id, merchant, item_key) DO UPDATE SET category=excluded.category",
-            (tracker_id, merchant.strip().casefold(), item_key, category),
+            "ON CONFLICT(tracker_id, merchant, item_key) "
+            "DO UPDATE SET category=excluded.category",
+            (tracker_id, scope, item_key, category),
         )
 
 

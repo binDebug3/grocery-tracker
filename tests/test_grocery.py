@@ -1903,6 +1903,56 @@ Total Savings (3 Percent)
     assert sum(item["price_cents"] for item in suggestions["items"]) == 7207
 
 
+def test_smiths_recovery_keeps_order_prices_and_learned_categories(
+    tmp_path: Path,
+) -> None:
+    """Recover Smith's labels with damaged amounts and normalized memory.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Isolated database directory.
+    """
+    rows = [
+        "Smith's", "PRSL GNOCCHI", "1.99 B", "SMITH RF MILK", "2.49 8",
+        "UT", "ZUCCHINI", "1.61 B", "CELERY 14998",
+        "KRO PEPPERS TRI", "3.9", "B", "BARS BCON", "FV", "398",
+        "KRO CARROTS", "2.29", "TAX", "0.20", "**** BALANCE", "15.75",
+    ]
+    with store.connect(tmp_path) as connection:
+        tracker = store.DEFAULT_TRACKER
+        connection.execute(
+            "INSERT INTO item_categories VALUES (?, ?, ?, ?)",
+            (tracker, "smith's", "text:wt zucchini", "Vegetables"),
+        )
+        for name, category in (
+            ("SMITH RF MILK", "Dairy"),
+            ("KRO PEPPERS TRI FV", "Vegetables"),
+            ("CARROTS", "Vegetables"),
+        ):
+            item_rules.remember_item_category(
+                connection, tracker, "Smiths", name, None, category
+            )
+        receipt_id = store.create_receipt(connection, "images/smiths.jpg", None)
+        store.save_ocr_result(
+            connection, receipt_id, "rapidocr", "1", [{"text": text} for text in rows]
+        )
+        receipt = store.get_receipt(connection, receipt_id)
+    assert receipt is not None
+    assert [
+        (item["raw_name"], item["price_cents"], item["category"])
+        for item in receipt["suggestions"]["items"]
+    ] == [
+        ("PRSL GNOCCHI", 199, "Uncategorized"),
+        ("SMITH RF MILK", 249, "Dairy"),
+        ("UT ZUCCHINI", 161, "Vegetables"),
+        ("CELERY", None, "Uncategorized"),
+        ("KRO PEPPERS TRI", None, "Vegetables"),
+        ("BARS BCON FV", None, "Uncategorized"),
+        ("KRO CARROTS", 229, "Vegetables"),
+    ]
+
+
 @pytest.mark.parametrize(
     "discount_rows",
     [
@@ -1928,7 +1978,7 @@ def test_smiths_one_cent_uhc_discount(discount_rows: list[str]) -> None:
 
 
 def test_parse_comparison_migrates_and_preserves_initial_output(tmp_path: Path) -> None:
-    """Keep the first parser output and the latest confirmed review distinctly.
+    """Keep the first automatic suggestions and the latest review distinctly.
 
     Parameters
     ----------
@@ -1942,6 +1992,9 @@ def test_parse_comparison_migrates_and_preserves_initial_output(tmp_path: Path) 
     first_lines = [{"text": "MILK 2.00"}]
     with store.connect(tmp_path) as connection:
         receipt = store.create_receipt(connection, "images/receipt.jpg", None)
+        item_rules.remember_item_category(
+            connection, store.DEFAULT_TRACKER, "MILK 2.00", "MILK", None, "Dairy"
+        )
         store.save_ocr_result(connection, receipt, "test-ocr", "1", first_lines)
         store.save_ocr_result(
             connection, receipt, "test-ocr", "2", [{"text": "EGGS 3.00"}]
@@ -1959,7 +2012,9 @@ def test_parse_comparison_migrates_and_preserves_initial_output(tmp_path: Path) 
             (receipt,),
         ).fetchone()
         assert comparison["parser_version"]
-        assert json.loads(comparison["initial_parse_json"]) == parse_lines(first_lines)
+        initial = json.loads(comparison["initial_parse_json"])
+        assert initial["items"][0]["raw_name"] == "MILK"
+        assert initial["items"][0]["category"] == "Dairy"
         assert json.loads(comparison["final_review_json"])["items"][0]["name"] == (
             "Organic whole milk"
         )

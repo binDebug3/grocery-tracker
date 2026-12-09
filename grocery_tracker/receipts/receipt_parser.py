@@ -34,7 +34,7 @@ QUANTITY_DETAIL = re.compile(
 )
 AMOUNT_PREFIX = r"(?:^|\s|(?<=:))\$?(\d{0,5}[.,]\d{2})"
 AMOUNT = re.compile(AMOUNT_PREFIX + r"\s*[A-Z]?$", re.IGNORECASE)
-SMITHS_AMOUNT = re.compile(AMOUNT_PREFIX + r"(?:\s*[A-Z]|\s+5)?$", re.IGNORECASE)
+SMITHS_AMOUNT = re.compile(AMOUNT_PREFIX + r"(?:\s*[A-Z]|\s+[58])?$", re.IGNORECASE)
 DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b")
 ADDRESS = re.compile(
     r"^(?:\d{1,6}\s+[A-Z0-9 .'-]+(?:ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|DR|DRIVE|PKWY)\b"
@@ -96,7 +96,7 @@ SPLIT_SUMMARY = re.compile(
 
 
 # Bump when parser output changes so stored initial results remain identifiable.
-PARSER_VERSION = "4"
+PARSER_VERSION = "5"
 
 
 def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
@@ -188,7 +188,8 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         result.update(merchant="Costco", parser_version="heuristic-10")
     smiths = SMITHS_HEADER.fullmatch(result["merchant"]) is not None
     if smiths:
-        result.update(merchant="Smith's", parser_version="heuristic-11")
+        result.update(merchant="Smith's", parser_version="heuristic-12")
+        rows = _smiths_item_rows(rows)
     item_amount = SMITHS_AMOUNT if smiths else AMOUNT
     for text in texts:
         date = DATE.search(text)
@@ -401,8 +402,15 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         pending_confidence = None
         pending_row = -1
         pending_weight = None
-    missing = _unpriced_coded_items(texts, result["items"])
+    if smiths:
+        _recover_smiths_items(rows, first_purchase, result["items"])
+    missing = _unpriced_coded_items(
+        [text for text, _ in rows] if smiths else texts, result["items"]
+    )
     for item in [*missing, *result["items"]]:
+        if smiths:
+            item["ocr_order"] = item["source_rows"][0]
+            continue
         name = str(item["raw_name"]).casefold()
         item["ocr_order"] = next(
             (index for index, text in enumerate(texts) if name in text.casefold()),
@@ -437,6 +445,119 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         elif len(viable) == 1:
             result["total_cents"] = viable.pop()
     return result
+
+
+def _smiths_item_rows(
+    rows: list[tuple[str, float | None]],
+) -> list[tuple[str, float | None]]:
+    """Join isolated Smith's item markers to their neighboring labels.
+
+    Parameters
+    ----------
+    rows : list of tuple
+        OCR rows and confidence scores in receipt order.
+
+    Returns
+    -------
+    list of tuple
+        Rows with split printed labels reconstructed.
+    """
+    joined: list[tuple[str, float | None]] = []
+    prefix: tuple[str, float | None] | None = None
+    for text, score in rows:
+        if text.upper() in {"WT", "UT"}:
+            prefix = (text, score)
+            continue
+        if prefix:
+            if re.match(r"[A-Z]", text, re.IGNORECASE) and not EXCLUDE.search(text):
+                text = f"{prefix[0]} {text}"
+                scores = [value for value in (prefix[1], score) if value is not None]
+                score = min(scores, default=None)
+            else:
+                joined.append(prefix)
+            prefix = None
+        if text.upper() in {"FV", "FY"} and joined:
+            label, label_score = joined[-1]
+            if re.match(r"[A-Z]", label, re.IGNORECASE) and not SMITHS_AMOUNT.search(
+                label
+            ):
+                scores = [value for value in (label_score, score) if value is not None]
+                joined[-1] = (f"{label} {text}", min(scores, default=None))
+                continue
+        joined.append((text, score))
+    if prefix:
+        joined.append(prefix)
+    return joined
+
+
+def _recover_smiths_items(
+    rows: list[tuple[str, float | None]],
+    first_purchase: int,
+    items: list[dict[str, Any]],
+) -> None:
+    """Keep Smith's labels backed by a damaged or displaced amount.
+
+    Parameters
+    ----------
+    rows : list of tuple
+        Grouped OCR rows and confidence scores.
+    first_purchase : int
+        First row with evidence of a purchase.
+    items : list of dict
+        Parsed items, extended with the recovered rows.
+    """
+    used = {index for item in items for index in item["source_rows"]}
+    damaged_amount = re.compile(r"\d{1,5}(?:[.,]\d?)?(?:\s+[A-Z58])?$")
+    inline_damage = re.compile(
+        r"(?P<label>.+?)\s+(?:\d{3,5}|\d+[.,]\d?)(?:\s+[A-Z58])?$",
+        re.IGNORECASE,
+    )
+    for index in range(first_purchase, len(rows) - 1):
+        text, confidence = rows[index]
+        if EXCLUDE.search(text) and re.match(
+            r"(?:\*+\s*)?(?:TAX|SUBTOTAL|TOTAL|BALANCE)\b", text, re.IGNORECASE
+        ):
+            break
+        damaged = inline_damage.fullmatch(text)
+        label = damaged["label"] if damaged else text
+        if (
+            index in used
+            or EXCLUDE.search(text)
+            or text.upper() in SMITHS_MARKERS
+            or not re.fullmatch(r"[A-Z][A-Z0-9 &.'’/-]{2,}", label, re.IGNORECASE)
+            or SMITHS_AMOUNT.search(text)
+            or text.upper().startswith(("UHC ", "FRESH VALUE "))
+        ):
+            continue
+        following = rows[index + 1][0]
+        preceding = rows[index - 1][0] if index else ""
+        amount = SMITHS_AMOUNT.fullmatch(preceding)
+        price = None
+        if damaged:
+            sources = [index]
+        elif index + 1 not in used and damaged_amount.fullmatch(following):
+            sources = [index, index + 1]
+        elif amount and index - 1 not in used and index - 2 in used:
+            sources = [index - 1, index]
+            price = _cents(amount.group(1))
+        else:
+            continue
+        used.update(sources)
+        items.append(
+            {
+                "raw_name": label[:200],
+                "item_code": "",
+                "name": label[:200],
+                "category": "Uncategorized",
+                "quantity": "1",
+                "unit": "each",
+                "price_cents": price,
+                "ocr_confidence": confidence,
+                "needs_price": price is None,
+                "source_rows": sources,
+                "source_text": [rows[source][0] for source in sources],
+            }
+        )
 
 
 def _parse_costco_rows(

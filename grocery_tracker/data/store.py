@@ -19,7 +19,6 @@ from grocery_tracker.data.item_rules import remember_item_category, remember_ite
 from grocery_tracker.receipts.receipt_parser import (
     PARSER_VERSION,
     WEIGHT_UNITS,
-    parse_lines,
 )
 from grocery_tracker.receipts.receipt_suggestions import build_receipt_suggestions
 
@@ -73,14 +72,20 @@ def save_ocr_result(
         ),
     )
     if not error:
-        record_initial_parse(connection, receipt_id, parse_lines(lines))
+        tracker = connection.execute(
+            "SELECT tracker_id FROM receipts WHERE id = ?", (receipt_id,)
+        ).fetchone()
+        suggestions = build_receipt_suggestions(
+            connection, lines, tracker["tracker_id"]
+        )
+        record_initial_parse(connection, receipt_id, suggestions)
     connection.commit()
 
 
 def record_initial_parse(
     connection: sqlite3.Connection, receipt_id: str, parsed: dict[str, Any]
 ) -> None:
-    """Store the first parser output before rules or human review enrich it.
+    """Store the first automatic suggestions before human review.
 
     Parameters
     ----------
@@ -89,7 +94,7 @@ def record_initial_parse(
     receipt_id : str
         Receipt whose parse was recorded.
     parsed : dict[str, Any]
-        Unmodified parser output for the OCR attempt.
+        Enriched suggestions for the OCR attempt.
     """
     connection.execute(
         "INSERT INTO receipt_parse_comparisons "
@@ -845,14 +850,8 @@ def save_review(
         )
         if updated.rowcount != 1:
             raise ReviewConflict(conflict)
-        if (
-            receipt["status"] != "confirmed"
-            and receipt["ocr"]
-            and receipt["ocr"]["status"] == "completed"
-        ):
-            record_initial_parse(
-                connection, receipt_id, parse_lines(receipt["ocr"]["lines"])
-            )
+        if receipt["status"] != "confirmed" and receipt["suggestions"] is not None:
+            record_initial_parse(connection, receipt_id, receipt["suggestions"])
         reviewed: dict[str, Any] = dict(
             zip(
                 (
