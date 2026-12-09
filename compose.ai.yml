@@ -1,4 +1,4 @@
-# Optional provider access for the app. Use together with compose.yml.
+# Optional provider egress for the authenticated stack.
 services:
   grocery:
     networks: [backend, ai_egress]

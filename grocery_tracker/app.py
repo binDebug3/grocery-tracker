@@ -615,9 +615,15 @@ def main() -> None:
     args = parser.parse_args()
     proxy = os.environ.get("GROCERY_AUTH_PROXY")
     admin = os.environ.get("GROCERY_ADMIN_SUBJECT")
-    if (proxy and not admin) or (not proxy and args.host != "127.0.0.1"):
+    if proxy and not admin:
+        parser.error("Proxy authentication requires GROCERY_ADMIN_SUBJECT")
+    if (
+        not proxy
+        and args.host != "127.0.0.1"
+        and os.environ.get("GROCERY_LOCAL_MODE") != "1"
+    ):
         parser.error(
-            "Network service requires GROCERY_AUTH_PROXY and GROCERY_ADMIN_SUBJECT"
+            "Network service requires proxy authentication or explicit local mode"
         )
     with closing(store.connect(DATA_DIR, initial_owner=admin)):
         pass

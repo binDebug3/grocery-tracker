@@ -6,7 +6,3 @@ services:
   ocr-worker:
     build: !reset null
     image: ghcr.io/bindebug3/grocery-tracker-worker:${GROCERY_VERSION:-0.5.1}
-
-  oauth2-proxy:
-    build: !reset null
-    image: ghcr.io/bindebug3/grocery-tracker-proxy:${GROCERY_VERSION:-0.5.1}

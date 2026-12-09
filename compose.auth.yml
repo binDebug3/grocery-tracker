@@ -1,0 +1,56 @@
+# Optional OIDC deployment behind an HTTPS reverse proxy.
+services:
+  grocery:
+    ports: !reset []
+    environment:
+      GROCERY_LOCAL_MODE: "0"
+      GROCERY_AUTH_PROXY: oauth2-proxy
+      GROCERY_ADMIN_SUBJECT: ${GROCERY_ADMIN_SUBJECT:?Set the OIDC subject of the grocery admin}
+    networks: !override [backend]
+
+  temporal-db:
+    environment:
+      POSTGRES_PASSWORD: ${GROCERY_TEMPORAL_DB_PASSWORD:?Set the Temporal database password}
+
+  temporal:
+    environment:
+      POSTGRES_PWD: ${GROCERY_TEMPORAL_DB_PASSWORD:?Set the Temporal database password}
+
+  oauth2-proxy:
+    image: ghcr.io/bindebug3/grocery-tracker-proxy:${GROCERY_VERSION:-0.5.1}
+    build:
+      context: .
+      dockerfile: Dockerfile.proxy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4180/ping"]
+      start_period: 30s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      grocery:
+        condition: service_healthy
+    ports:
+      - "${GROCERY_BIND_IP:?Set the proxy listener address}:${GROCERY_PORT:-8877}:4180"
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "true"
+      OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS: "true"
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${GROCERY_OIDC_ISSUER:?Set the OpenID Connect issuer}
+      OAUTH2_PROXY_CLIENT_ID: ${GROCERY_CLIENT_ID:?Set the client ID}
+      OAUTH2_PROXY_CLIENT_SECRET: ${GROCERY_CLIENT_SECRET:?Set the client secret}
+      OAUTH2_PROXY_COOKIE_SECRET: ${GROCERY_COOKIE_SECRET:?Set a random cookie secret}
+      OAUTH2_PROXY_REDIRECT_URL: ${GROCERY_OIDC_REDIRECT_URL:?Set the HTTPS OIDC callback URL}
+      OAUTH2_PROXY_UPSTREAMS: http://grocery:8765/
+      OAUTH2_PROXY_UPSTREAM_TIMEOUT: 150s
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_EMAIL_DOMAINS: "${GROCERY_OIDC_EMAIL_DOMAINS:-*}"
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_TRUSTED_PROXY_IPS: ${GROCERY_CADDY_IP:?Set the trusted HTTPS reverse proxy address}
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+    networks: [default, backend]
+

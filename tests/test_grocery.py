@@ -735,23 +735,31 @@ def test_insights_include_only_confirmed_purchases(tmp_path: Path) -> None:
     assert purchases[0]["items"][0]["unit"] == "lb"
 
 
-def test_grocery_proxy_is_the_only_published_service() -> None:
-    """Keep receipt data behind the authenticated published endpoint."""
-    config = yaml.safe_load(
-        (Path(__file__).resolve().parents[1] / "compose.yml").read_text()
-    )
+def test_grocery_compose_limits_published_services() -> None:
+    """Publish loopback by default and replace that port for OIDC."""
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / "compose.yml").read_text())
+    auth = yaml.load((root / "compose.auth.yml").read_text(), Loader=yaml.BaseLoader)
     services = config["services"]
-    assert "ports" not in services["grocery"]
-    assert services["grocery"]["networks"] == ["backend"]
+    grocery = services["grocery"]
+    assert grocery["ports"] == ["127.0.0.1:${GROCERY_LOCAL_PORT:-8765}:8765"]
+    assert grocery["environment"]["GROCERY_LOCAL_MODE"] == "1"
+    assert "GROCERY_AUTH_PROXY" not in grocery["environment"]
+    assert "oauth2-proxy" not in services
+    secured_grocery = auth["services"]["grocery"]
+    assert secured_grocery["ports"] == []
+    assert secured_grocery["networks"] == ["backend"]
+    assert secured_grocery["environment"]["GROCERY_LOCAL_MODE"] == "0"
+    assert secured_grocery["environment"]["GROCERY_AUTH_PROXY"] == "oauth2-proxy"
     assert config["networks"]["backend"]["internal"] is True
-    proxy = services["oauth2-proxy"]
+    proxy = auth["services"]["oauth2-proxy"]
     assert proxy["build"] == {"context": ".", "dockerfile": "Dockerfile.proxy"}
     probe = proxy["healthcheck"]["test"]
     assert probe[:3] == ["CMD", "/usr/local/bin/busybox", "wget"]
     proxy_dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile.proxy"
     assert f"COPY --from=probe /bin/busybox {probe[1]}" in proxy_dockerfile.read_text()
-    for service in ("grocery", "ocr-worker", "oauth2-proxy"):
-        build = services[service]["build"]
+    for service in (grocery, services["ocr-worker"], proxy):
+        build = service["build"]
         assert build["context"] == "."
         assert (Path(__file__).resolve().parents[1] / build["dockerfile"]).is_file()
     assert proxy["ports"] == [
