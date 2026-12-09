@@ -2582,3 +2582,16 @@ dialog p {
   }
   #item-list .item-editor .price-hint { grid-row: 4; margin: 3px 0; }
 }
+
+
+.receipt-entry-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px 12px;
+}
+.receipt-entry-options > button { min-height: 44px; }
+#review-view .review-layout:has(#receipt-photos[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#floating-receipt[hidden] { display: none; }

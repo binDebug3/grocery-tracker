@@ -1366,6 +1366,35 @@ def test_tracker_invites_and_route_isolation(
     image = base64.b64encode(b"\xff\xd8\xfffixture").decode()
     queue = Mock()
     monkeypatch.setattr(app, "queue_receipt", queue)
+    manual_status, manual_data = request("guest", "POST", upload_path, {"manual": True})
+    assert manual_status == 201
+    manual_id = json.loads(manual_data)["id"]
+    manual_path = f"/api/receipts/{manual_id}"
+    manual = json.loads(request("guest", "GET", f"{manual_path}?tracker=legacy")[1])
+    assert manual["status"] == "needs_review"
+    assert not manual["receipt_image"]
+    assert manual["ocr"] is None
+    assert manual["items"] == []
+    assert (
+        request("guest", "PUT", f"{manual_path}/draft?tracker=legacy", {"items": []})[0]
+        == 200
+    )
+    assert (
+        request(
+            "guest",
+            "PUT",
+            f"{manual_path}?tracker=legacy",
+            {"revision": manual["revision"], "merchant": "Manual entry", "items": []},
+        )[0]
+        == 200
+    )
+    assert (
+        request("guest", "POST", upload_path, {"manual": True, "receipt_image": image})[
+            0
+        ]
+        == 400
+    )
+    queue.assert_not_called()
     first_status, first_data = request(
         "guest", "POST", upload_path, {"receipt_image": image}
     )

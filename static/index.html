@@ -91,7 +91,7 @@
           <button type="button" class="plain-link" id="keep-duplicate-inline">Keep both</button>
         </section>
         <div class="review-layout">
-          <div class="photo-column"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
+          <div class="photo-column" id="receipt-photos"><div class="photo-head"><strong>Original receipt</strong><span>Tap to enlarge</span></div><button type="button" class="photo-preview" id="receipt-image-button" aria-label="Enlarge receipt"><img id="receipt-image" alt="Original receipt"></button><div id="groceries-photo-wrap" hidden><div class="photo-head"><strong>Groceries</strong></div><button type="button" class="photo-preview" id="groceries-image-button" aria-label="Enlarge grocery photo"><img id="groceries-image" alt="Optional photo of purchased groceries"></button></div></div>
           <form id="review-form" class="review-form">
             <div class="panel-head"><h3>Purchase details</h3><button type="button" class="secondary-button" id="save-draft">Save draft</button><span id="draft-status" role="status"></span></div>
             <div class="field-grid review-primary-fields"><label>Store<input name="merchant" autocomplete="organization" placeholder="Store name"></label><label class="purchase-date">Purchase date<input name="purchased_at" type="date"></label><label>Tax<span class="money-input"><span>$</span><input name="tax" inputmode="decimal" placeholder="0.00"></span></label><label>Total<span class="money-input"><span>$</span><input name="total" inputmode="decimal" placeholder="0.00"></span></label></div>
@@ -323,18 +323,21 @@
         <input id="receipt-camera" type="file" accept="image/*" capture="environment" data-photo-target="receipt" hidden>
         <input id="receipt-library" type="file" accept="image/*" multiple data-photo-target="receipt" hidden>
       </div>
-      <details id="groceries-picker">
-        <summary>Add grocery photo <span>(optional)</span></summary>
-        <div class="photo-picker">
-          <div id="groceries-preview" class="selected-photo-grid"></div>
-          <div class="photo-actions" role="group" aria-label="Optional grocery photo">
-            <button type="button" data-file-input="groceries-camera">Take photo</button>
-            <button type="button" data-file-input="groceries-library">Choose from library</button>
+      <div class="receipt-entry-options">
+        <details id="groceries-picker">
+          <summary>Add grocery photo <span>(optional)</span></summary>
+          <div class="photo-picker">
+            <div id="groceries-preview" class="selected-photo-grid"></div>
+            <div class="photo-actions" role="group" aria-label="Optional grocery photo">
+              <button type="button" data-file-input="groceries-camera">Take photo</button>
+              <button type="button" data-file-input="groceries-library">Choose from library</button>
+            </div>
+            <input id="groceries-camera" type="file" accept="image/*" capture="environment" data-photo-target="groceries" hidden>
+            <input id="groceries-library" type="file" accept="image/*" data-photo-target="groceries" hidden>
           </div>
-          <input id="groceries-camera" type="file" accept="image/*" capture="environment" data-photo-target="groceries" hidden>
-          <input id="groceries-library" type="file" accept="image/*" data-photo-target="groceries" hidden>
-        </div>
-      </details>
+        </details>
+        <button type="button" class="secondary-button" id="add-manual-receipt">Enter receipt manually</button>
+      </div>
       <span id="upload-message" role="status"></span>
       <button type="submit" class="primary-button" hidden>Parse receipt</button>
     </form>

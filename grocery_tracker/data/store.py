@@ -146,18 +146,18 @@ def save_image(data_dir: Path, encoded: str) -> str:
 
 def create_receipt(
     connection: sqlite3.Connection,
-    receipt_image: str,
+    receipt_image: str | None,
     groceries_image: str | None,
     tracker_id: str = DEFAULT_TRACKER,
 ) -> str:
-    """Create an uploaded receipt awaiting extraction.
+    """Create an uploaded receipt or a photo-free receipt ready for review.
 
     Parameters
     ----------
     connection : sqlite3.Connection
         Open grocery database.
-    receipt_image : str
-        Relative original receipt image path.
+    receipt_image : str or None
+        Relative original receipt image path, or None for manual entry.
     groceries_image : str | None
         Optional relative grocery photo path.
 
@@ -170,10 +170,11 @@ def create_receipt(
         New receipt identifier.
     """
     receipt_id = str(uuid.uuid4())
+    status = "uploaded" if receipt_image else "needs_review"
     connection.execute(
         "INSERT INTO receipts (id, status, receipt_image, groceries_image, tracker_id) "
-        "VALUES (?, 'uploaded', ?, ?, ?)",
-        (receipt_id, receipt_image, groceries_image, tracker_id),
+        "VALUES (?, ?, ?, ?, ?)",
+        (receipt_id, status, receipt_image or "", groceries_image, tracker_id),
     )
     connection.commit()
     return receipt_id

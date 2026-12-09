@@ -382,6 +382,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         self, connection, DATA_DIR, tracker_id, payload
                     )
                     return
+                if path == "/api/receipts" and payload.get("manual") is True:
+                    if "receipt_image" in payload or "groceries_image" in payload:
+                        raise ValueError(
+                            "Manual receipts cannot include uploaded images"
+                        )
+                    new_id = store.create_receipt(connection, None, None, tracker_id)
+                    self.send_json(HTTPStatus.CREATED, {"id": new_id})
+                    return
             if path == "/api/receipts":
                 encoded = payload.get("receipt_image")
                 if not isinstance(encoded, str):

@@ -1,5 +1,6 @@
 import {imageDialog, openImage} from './receipt-image.js';
 import {currentPage, emptyState, label, loadHome, money, request, views} from './app.js';
+import {activeTracker} from './settings.js';
 import {openReceiptExport} from './receipt-export.js';
 import {currentReceipt, openReceipt, receiptOpenVersion} from './receipt-review.js';
 
@@ -42,7 +43,7 @@ function receiptRow(receipt, compact = false) {
     : receipt.purchased_at || `Uploaded ${receipt.uploaded_at.slice(0, 10)}`;
   date.textContent = [dateText, receipt.city].filter(Boolean).join(' · ');
   middle.append(date);
-  if (!receipt.deleted_at && receipts.some(other => other.id !== receipt.id && !other.deleted_at && other.receipt_image === receipt.receipt_image)) middle.append(label('Duplicate photo', 'duplicate-badge'));
+  if (receipt.receipt_image && !receipt.deleted_at && receipts.some(other => other.id !== receipt.id && !other.deleted_at && other.receipt_image === receipt.receipt_image)) middle.append(label('Duplicate photo', 'duplicate-badge'));
   if (receipt.draft_updated_at && !receipt.deleted_at) middle.append(label('Draft saved', 'duplicate-badge'));
   row.append(middle);
   const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount);
@@ -367,6 +368,32 @@ async function runReceiptBatch(entries, openFirst = false) {
 batchNext.addEventListener('click', () => {
   const next = nextBatchReceipt(views.review.hidden ? null : currentReceipt?.id);
   if (next) openReceipt(next.id);
+});
+
+document.querySelector('#add-manual-receipt').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const message = document.querySelector('#upload-message');
+  const tracker = activeTracker?.id;
+  if (!tracker) return;
+  button.disabled = true;
+  message.textContent = 'Creating receipt…';
+  try {
+    const result = await request('/api/receipts', {
+      method: 'POST',
+      body: JSON.stringify({manual: true}),
+    });
+    if (activeTracker?.id !== tracker) return;
+    if (dialog.open) dialog.close();
+    await openReceipt(result.id);
+    if (currentReceipt?.id === result.id) {
+      document.querySelector('#review-form [name=merchant]').focus();
+    }
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    if (message.textContent === 'Creating receipt…') message.textContent = '';
+    button.disabled = false;
+  }
 });
 
 document.querySelector('#upload-form').addEventListener('submit', async event => {

@@ -833,10 +833,15 @@ function renderDuplicateSides() {
     const figure = document.createElement('figure');
     const heading = document.createElement('figcaption');
     heading.append(label(caption), label(duplicateDescription(receipt), 'fine-print'));
-    const image = document.createElement('img');
-    image.alt = caption;
-    image.src = `/${photo}?tracker=${encodeURIComponent(activeTracker.id)}`;
-    figure.append(heading, image);
+    figure.append(heading);
+    if (photo) {
+      const image = document.createElement('img');
+      image.alt = caption;
+      image.src = `/${photo}?tracker=${encodeURIComponent(activeTracker.id)}`;
+      figure.append(image);
+    } else {
+      figure.append(label('Entered manually', 'fine-print'));
+    }
     target.append(figure);
   }
 }
@@ -943,7 +948,11 @@ async function openReceipt(id, fromHistory = false) {
     for (const name of ['merchant', 'purchased_at', 'street', 'city', 'state', 'zip_code']) form.elements[name].value = receipt[name] || '';
     form.elements.total.value = receipt.total_cents == null ? '' : (receipt.total_cents / 100).toFixed(2);
     form.elements.tax.value = receipt.tax_cents == null ? '' : (receipt.tax_cents / 100).toFixed(2);
-    const receiptUrl = `/${receipt.receipt_image}?tracker=${encodeURIComponent(activeTracker.id)}`; document.querySelector('#receipt-image').src = receiptUrl;
+    const original = document.querySelector('#receipt-image');
+    document.querySelector('#receipt-photos').hidden = !receipt.receipt_image;
+    document.querySelector('#floating-receipt').hidden = !receipt.receipt_image;
+    if (receipt.receipt_image) original.src = `/${receipt.receipt_image}?tracker=${encodeURIComponent(activeTracker.id)}`;
+    else original.removeAttribute('src');
     const groceries = document.querySelector('#groceries-photo-wrap'); groceries.hidden = !receipt.groceries_image;
     if (receipt.groceries_image) document.querySelector('#groceries-image').src = `/${receipt.groceries_image}?tracker=${encodeURIComponent(activeTracker.id)}`;
     renderOcr(receipt);
@@ -956,6 +965,7 @@ async function openReceipt(id, fromHistory = false) {
     updateFieldAttention();
     document.querySelector('#location-details').open = !['street', 'city', 'state', 'zip_code'].every(name => form.elements[name].value);
     updateConfirmButton();
+    document.querySelector('#confidence-summary').hidden = !receipt.receipt_image;
     document.querySelector('#save-draft').hidden = receipt.status === 'confirmed' || !!receipt.deleted_at;
     comparisonDownload.hidden = receipt.status !== 'confirmed' || !!receipt.deleted_at;
     document.querySelector('#trash-receipt').hidden = !!receipt.deleted_at;
