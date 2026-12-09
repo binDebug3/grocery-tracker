@@ -2445,6 +2445,7 @@ dialog p {
 .item-remove-text { display: none; }
 .item-name-label { width: 100%; }
 #receipt-photo-shortcut { display: none; }
+.mobile-link[data-view="settings"] svg { align-self: center; }
 
 @media (max-width: 999px) {
   #review-view:has(#receipt-photo-shortcut:not([hidden])) { padding-bottom: 52px; }
@@ -2454,21 +2455,16 @@ dialog p {
     inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    min-height: 44px;
-    padding: 0 14px;
+    justify-content: center;
+    padding: 12px;
     border: 1px solid light-dark(#467552, #a6d3ad);
     border-radius: 24px;
     background: light-dark(#f2f8ef, #203a2a);
     color: light-dark(#234e33, #e0f4df);
     box-shadow: 0 2px 8px #0002;
-    font-weight: 650;
   }
   #receipt-photo-shortcut:active {
     background: light-dark(#dcefd7, #385542);
-  }
-  #review-view:has(#receipt-photo-shortcut:not([hidden])) .item-removal {
-    bottom: 68px;
   }
 }
 
@@ -2480,7 +2476,7 @@ dialog p {
 .item-removal {
   position: fixed;
   z-index: 4;
-  inset: auto max(16px, env(safe-area-inset-right)) 16px auto;
+  inset: auto auto 16px max(16px, env(safe-area-inset-left));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2496,9 +2492,6 @@ dialog p {
 @media (max-width: 850px) {
   #receipt-photo-shortcut:not([hidden]), .item-removal {
     bottom: calc(74px + env(safe-area-inset-bottom));
-  }
-  #review-view:has(#receipt-photo-shortcut:not([hidden])) .item-removal {
-    bottom: calc(126px + env(safe-area-inset-bottom));
   }
 }
 
@@ -2518,7 +2511,6 @@ dialog p {
     padding: 4px;
     margin-block: 3px;
   }
-  #item-list .item-editor.item-expanded { background: light-dark(#edf4ec, #26372d); }
   #item-list .item-editor.item-dragging { outline: 1px solid #8fb99b; }
   .item-editor .item-main, .item-editor .item-meta { display: contents; }
   .item-editor .item-order { grid-area: 1 / 1 / 3; padding-top: 4px; justify-items: center; }
@@ -2611,12 +2603,76 @@ dialog p {
 
 
 .receipt-entry-options {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
-  gap: 8px 12px;
+  gap: 8px;
 }
 .receipt-entry-options > button { min-height: 44px; }
+.receipt-entry-options:has(#groceries-picker[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#review-view {
+  --review-tile: light-dark(#f5f6f1, #2c2c2c);
+}
+:root[data-theme] #review-view :is(
+  .photo-column, .photo-column img, .review-form, .item-editor, .item-meta,
+  .location-details, .receipt-ai, .ocr-panel, .duplicate-review,
+  .receipt-check summary, #receipt-check-detail
+) {
+  background-color: var(--review-tile);
+}
+
+#upload-dialog #upload-form > .photo-picker,
+#upload-dialog #groceries-picker > .photo-picker {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+}
+#upload-dialog .receipt-entry-options {
+  border-block-start: 1px solid light-dark(#d9ded8, #454945);
+  padding-block-start: 10px;
+}
+#upload-dialog :is(.photo-actions button, #add-manual-receipt, #groceries-picker > summary) {
+  background: transparent;
+  color: var(--page-text);
+  border: 1px solid light-dark(#a6bba8, #74857a);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 7px 9px;
+  font-size: 13px;
+}
+#upload-dialog #groceries-picker > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#upload-dialog #groceries-picker > summary::-webkit-details-marker { display: none; }
+#upload-dialog #groceries-picker > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-block-end: 1px solid;
+  border-inline-end: 1px solid;
+  transform: rotate(45deg);
+}
+#upload-dialog #groceries-picker[open] > summary::after { transform: rotate(225deg); }
+@media (hover: hover) {
+  #upload-dialog :is(.photo-actions button, #add-manual-receipt, #groceries-picker > summary):hover {
+    background-color: light-dark(#edf3e8, #303832);
+  }
+}
+#upload-dialog #upload-message:empty { display: none; }
+#upload-dialog #upload-form > button[type="submit"] {
+  justify-self: end;
+  align-self: end;
+  margin-inline-start: auto;
+  min-height: 48px;
+  padding-inline: 20px;
+}
 #review-view .review-layout:has(#receipt-photos[hidden]) {
   grid-template-columns: minmax(0, 1fr);
 }

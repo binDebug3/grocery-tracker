@@ -1080,10 +1080,9 @@ def test_tracker_invites_and_route_isolation(
         == 200
     )
     mock_chat.side_effect = TimeoutError
-    assert (
-        json.loads(request("guest", "POST", ai_review, {})[1])["status"]
-        == "unavailable"
-    )
+    failure = json.loads(request("guest", "POST", ai_review, {})[1])
+    assert failure["status"] == "unavailable"
+    assert "timed out" in failure["message"]
     ai_test = "/api/trackers/legacy/test-ai"
     for failure, message in (
         (URLError(TimeoutError()), "timed out"),

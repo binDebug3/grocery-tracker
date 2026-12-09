@@ -69,11 +69,10 @@
         <div id="receipt-list" class="receipt-list"></div>
       </section>
       <section id="review-view" class="view" hidden>
-        <button type="button" id="receipt-photo-shortcut" hidden>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" id="receipt-photo-shortcut" aria-label="View receipt photo" title="View receipt photo" hidden>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 3l2 1.5L9.5 3 12 4.5 14.5 3 17 4.5 19 3v18l-2-1.5-2.5 1.5-2.5-1.5L9.5 21 7 19.5 5 21zM9 9h6m-6 4h6"/>
           </svg>
-          View receipt photo
         </button>
         <div id="processing-banner" class="processing-banner" role="status" hidden></div>
         <button type="button" class="secondary-button" id="manual-review" hidden>Enter details manually</button>
@@ -124,6 +123,7 @@
             <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>
               <h3 id="receipt-ai-title">AI receipt check</h3>
               <p id="receipt-ai-status" role="status"></p>
+              <button type="button" class="plain-link" id="retry-receipt-ai" hidden>Retry AI check</button>
               <ul id="receipt-ai-proposals"></ul>
             </section>
             <details id="receipt-check" class="receipt-check"><summary id="receipt-check-summary"><span id="receipt-check-marker" aria-hidden="true" hidden></span><span id="receipt-check-text">Checking totals</span></summary><div id="receipt-check-detail"></div></details>
@@ -220,7 +220,7 @@
       </section>
     </main>
   </div>
-  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings">⚙<span>Settings</span></button></nav>
+  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l.7 3 2.8.8 2.5-1 2 4-2.3 2.2 0 2 2.3 2.2-2 4-2.8-1.1-2.5.9-.7 3H9l-.7-3-2.5-.9L3 20l-2-4 2.3-2.2v-2L1 9.6l2-4 2.5 1L8.3 6 9 3Z"/><circle cx="12" cy="12.5" r="3"/></svg><span>Settings</span></button></nav>
   <dialog id="ai-preview-dialog" aria-labelledby="ai-preview-title">
     <form method="dialog">
       <h2 id="ai-preview-title">Review data before sending</h2>
@@ -326,7 +326,7 @@
       </div>
       <div class="receipt-entry-options">
         <details id="groceries-picker">
-          <summary>Add grocery photo <span>(optional)</span></summary>
+          <summary>Add grocery photo</summary>
           <div class="photo-picker">
             <div id="groceries-preview" class="selected-photo-grid"></div>
             <div class="photo-actions" role="group" aria-label="Optional grocery photo">

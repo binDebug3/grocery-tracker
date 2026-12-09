@@ -195,8 +195,10 @@ def send_ai_suggestions(
         return
     try:
         suggestions = read_result(receipt_ai.chat(url, body), check)
-    except (OSError, TimeoutError, ValueError, TypeError, KeyError, IndexError):
-        handler.send_json(HTTPStatus.OK, {"status": "unavailable"})
+    except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+        message = ai_failure_message(exc)
+        handler.log_error("AI check unavailable: %s", message)
+        handler.send_json(HTTPStatus.OK, {"status": "unavailable", "message": message})
         return
     if merge_cache is not None:
         connection, tracker_id = merge_cache
@@ -212,6 +214,32 @@ def send_ai_suggestions(
         HTTPStatus.OK,
         {"status": "checked", "suggestions": suggestions, "revision": fingerprint},
     )
+
+
+def ai_failure_message(error: Exception) -> str:
+    """Describe a provider failure without exposing provider response data.
+
+    Parameters
+    ----------
+    error : Exception
+        Transport or response validation failure.
+
+    Returns
+    -------
+    str
+        Safe explanation for the reviewer and the server log.
+    """
+    if isinstance(error, HTTPError):
+        return (
+            f"The AI provider returned HTTP {error.code}. "
+            "Check the provider configuration."
+        )
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, TimeoutError):
+        return "The AI model timed out. Try again when the model is ready."
+    if isinstance(error, OSError):
+        return "Grocery could not connect to the AI provider. Check its address and network."
+    return "The AI provider did not return a usable answer. Check the configured model."
 
 
 def test_ai_provider(handler: GroceryHandler, connection: sqlite3.Connection) -> None:
@@ -240,19 +268,8 @@ def test_ai_provider(handler: GroceryHandler, connection: sqlite3.Connection) ->
         )
         if not response.strip():
             raise ValueError("Provider returned empty text")
-    except HTTPError as exc:
-        error = f"The AI provider returned HTTP {exc.code}. Check the provider configuration."
-    except OSError as exc:
-        reason = exc.reason if isinstance(exc, URLError) else exc
-        if isinstance(reason, TimeoutError):
-            error = (
-                "The AI model timed out. If it is still loading, try again "
-                "once it is ready."
-            )
-        else:
-            error = "Grocery could not connect to the AI provider. Check its address and network."
-    except (ValueError, TypeError, KeyError, IndexError):
-        error = "The AI provider did not return a usable answer. Check the configured model."
+    except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+        error = ai_failure_message(exc)
     else:
         handler.send_json(HTTPStatus.OK, {"status": "ready"})
         return

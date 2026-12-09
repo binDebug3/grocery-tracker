@@ -15,6 +15,7 @@
   let savedDraft = null;
   let confirmation = null;
   let mergeUpdate = null;
+  let receiptChecks = 0;
   const purchases = [{
     id: 'purchase', merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 500,
     items: ['Apple', 'Apples'].map((name, index) => ({
@@ -46,7 +47,12 @@
       savedDraft = {payload: JSON.parse(options.body), updated_at: new Date().toISOString()};
       return Response.json({status: 'saved'});
     }
-    if (endpoint === '/api/receipts/fixture-receipt/ai-review') return Response.json({status: 'skipped'});
+    if (endpoint === '/api/receipts/fixture-receipt/ai-review') {
+      receiptChecks += 1;
+      return Response.json(receiptChecks === 1
+        ? {status: 'unavailable', message: 'The AI model timed out.'}
+        : {status: 'checked', suggestions: []});
+    }
     if (endpoint === '/api/receipts/fixture-receipt') {
       if (options.method === 'PUT') {
         confirmation = JSON.parse(options.body);
@@ -126,16 +132,58 @@
     element('#close-merge-suggestions').click();
     element('[data-view="receipts"]').click();
     await waitFor(() => element('#receipt-list .receipt-row'), 'Receipt did not load');
+    element('#open-upload').click();
+    const uploadDialog = element('#upload-dialog');
+    const files = new DataTransfer();
+    const photo = await fetch('/tests/fixtures/receipt-preview.png').then(response => response.blob());
+    files.items.add(new File([photo], 'sample.png', {type: 'image/png'}));
+    const library = element('#receipt-library');
+    library.files = files.files;
+    library.dispatchEvent(new Event('change', {bubbles: true}));
+    const parseButton = uploadDialog.querySelector('[type="submit"]');
+    const parseBox = parseButton.getBoundingClientRect();
+    if (parseButton.hidden || parseBox.height < 48 ||
+        parseBox.right <= element('#add-manual-receipt').getBoundingClientRect().right - 1 ||
+        element('#groceries-picker summary').getBoundingClientRect().top !==
+        element('#add-manual-receipt').getBoundingClientRect().top) {
+      throw new Error('Upload actions did not align or emphasize Parse receipt');
+    }
+    element('#close-upload').click();
     element('#receipt-list .receipt-row').click();
     const itemName = () => element('#item-list .item-name input');
     await waitFor(() => itemName()?.value === 'Apple' && !element('#review-view').hidden,
       'Parsed receipt did not open');
+    const retry = element('#retry-receipt-ai');
+    await waitFor(() => !retry.hidden && element('#receipt-ai-status').textContent.includes('timed out'),
+      'Receipt check did not show a specific failure and retry action');
+    retry.click();
+    await waitFor(() => receiptChecks === 2 && retry.hidden &&
+      element('#receipt-ai-status').textContent === 'No applicable AI suggestions.',
+      'Receipt AI retry did not recover');
+    const shortcut = element('#receipt-photo-shortcut');
+    const shortcutVisible = shortcut.getBoundingClientRect().width > 0;
+    element('#item-list .remove-item').click();
+    const removal = element('#item-removal');
+    if (removal.hidden || (shortcutVisible &&
+        removal.getBoundingClientRect().right >= shortcut.getBoundingClientRect().left)) {
+      throw new Error('Item removal feedback overlaps the photo shortcut');
+    }
+    element('#undo-item-removal').click();
+    const price = element('#item-list .item-price input');
+    const inputEvent = frame.contentWindow.InputEvent;
+    price.value = '';
+    for (const [digit, expected] of [['6', '0.06'], ['9', '0.69'], ['9', '6.99']]) {
+      price.value += digit;
+      price.setSelectionRange(price.value.length, price.value.length);
+      price.dispatchEvent(new inputEvent('input', {bubbles: true, data: digit, inputType: 'insertText'}));
+      if (price.value !== expected) throw new Error(`Expected ${expected}, got ${price.value}`);
+    }
     const imageLoaded = selector => {
       const image = element(selector);
       return image?.complete && image.naturalWidth > 0;
     };
     await waitFor(() => imageLoaded('#receipt-image'), 'Receipt preview did not load');
-    element('#receipt-image-button').click();
+    (shortcutVisible ? shortcut : element('#receipt-image-button')).click();
     await waitFor(() => element('#image-dialog').open && imageLoaded('#expanded-image'),
       'Enlarged receipt image did not load');
     element('#close-image').click();
@@ -150,9 +198,10 @@
       'Draft did not restore');
     if (itemName().value !== 'Honeycrisp apple') throw new Error('Restored name did not match the draft');
     element('#review-form [type="submit"]').click();
-    await waitFor(() => confirmation?.items[0]?.name === 'Honeycrisp apple' && !element('#home-view').hidden,
+    await waitFor(() => confirmation?.items[0]?.name === 'Honeycrisp apple' &&
+      confirmation.items[0].price_cents === 699 && !element('#home-view').hidden,
       'Receipt did not confirm with the restored draft');
-    result.textContent = 'PASS: merge retry, review, cancel, and accept; receipt preview, enlargement, draft restore, and confirmation';
+    result.textContent = 'PASS: merge actions, upload layout, receipt AI retry, cents entry, photo preview, and draft confirmation';
   } catch (error) {
     result.textContent = `FAIL: ${error.message}`;
   }

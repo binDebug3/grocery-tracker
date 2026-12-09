@@ -27,6 +27,25 @@ function itemPriceCents(value) {
   return Number.isSafeInteger(amount) ? amount : null;
 }
 
+function formatItemPriceInput(input, event, compact) {
+  if (event.isComposing || input.selectionEnd !== input.value.length) return false;
+  const value = input.value.trim();
+  if (compact && event.data === '.' && /^\d+\.\d{2}\.$/.test(value)) {
+    input.value = `${itemPriceCents(value.slice(0, -1))}.`;
+    return false;
+  }
+  const continuing = compact && (
+    (event.inputType === 'insertText' && /^\d+$/.test(event.data ?? '')) ||
+    event.inputType === 'deleteContentBackward'
+  );
+  if (!/^\d+$/.test(value) && !continuing) return false;
+  const amount = itemPriceCents(value.replace('.', ''));
+  if (amount === null) return false;
+  input.value = amount === 0 && continuing && event.inputType === 'deleteContentBackward'
+    ? '' : (amount / 100).toFixed(2);
+  return input.value !== '';
+}
+
 function itemField(name, value, fieldClass, type = 'text') {
   const wrapper = document.createElement('label'); wrapper.className = fieldClass; wrapper.append(label(name, 'item-field-label'));
   const input = document.createElement('input'); input.type = type; if (fieldClass === 'item-price') input.inputMode = 'decimal'; input.value = value ?? ''; wrapper.append(input); return wrapper;
@@ -302,8 +321,13 @@ function addItem(item = {}, placement = 'bottom') {
   priceInput.placeholder = '—';
   price.insertBefore(label('$', 'money-prefix'), priceInput);
   main.append(price);
-  priceInput.addEventListener('input', () => editor.classList.toggle('needs-price', !!nameInput.value.trim() && !priceInput.value));
+  let compactPrice = false;
+  priceInput.addEventListener('input', event => {
+    compactPrice = formatItemPriceInput(priceInput, event, compactPrice);
+    editor.classList.toggle('needs-price', !!nameInput.value.trim() && !priceInput.value);
+  });
   priceInput.addEventListener('blur', () => {
+    compactPrice = false;
     const amount = itemPriceCents(priceInput.value);
     if (amount === null) return;
     const formatted = (amount / 100).toFixed(2);
@@ -648,6 +672,7 @@ const aiPreview = document.querySelector('#ai-preview-dialog');
 const aiReviewPanel = document.querySelector('#receipt-ai');
 const aiReviewStatus = document.querySelector('#receipt-ai-status');
 const aiReviewProposals = document.querySelector('#receipt-ai-proposals');
+const aiReviewRetry = document.querySelector('#retry-receipt-ai');
 let receiptAICheck = null;
 const aiFields = {
   merchant: ['Store', 'merchant'], purchased_at: ['Purchase date', 'purchased_at'],
@@ -658,7 +683,7 @@ const aiFields = {
 };
 
 function activeReceiptCheck(check) {
-  return receiptAICheck === check && !views.review.hidden && currentReceipt?.id === check.id
+  return check && receiptAICheck === check && !views.review.hidden && currentReceipt?.id === check.id
     && currentReceipt.status === 'needs_review';
 }
 
@@ -687,6 +712,7 @@ function applyReceiptAIValue(input, field, value) {
 function renderReceiptAI(check) {
   aiReviewPanel.hidden = !check || check.status === 'skipped';
   aiReviewProposals.replaceChildren();
+  aiReviewRetry.hidden = check?.status !== 'unavailable';
   if (!check || aiReviewPanel.hidden) return;
   const messages = {
     loading: 'Checking receipt…', preview: 'Review the data before sending.',
@@ -694,7 +720,7 @@ function renderReceiptAI(check) {
     cancelled: 'AI check skipped.',
     checked: 'Compare suggestions with the original receipt before applying.',
   };
-  aiReviewStatus.textContent = messages[check.status];
+  aiReviewStatus.textContent = check.message || messages[check.status];
   if (check.status !== 'checked') return;
 
   const prefill = [];
@@ -769,8 +795,9 @@ async function checkReceiptWithAI(receipt) {
   if (receiptAICheck?.id === receipt.id) return;
   const parsedItems = receipt.suggestions.items;
   const rawNames = parsedItems.map(item => item.raw_name || item.name || '');
-  const check = {id: receipt.id, status: 'skipped', editors: receiptAIEditors(parsedItems), rawNames};
+  const check = {id: receipt.id, status: 'loading', editors: receiptAIEditors(parsedItems), rawNames};
   receiptAICheck = check;
+  renderReceiptAI(check);
   const path = `/api/receipts/${receipt.id}/ai-review`;
   try {
     let response = await request(path, {method: 'POST', body: '{}'});
@@ -787,15 +814,23 @@ async function checkReceiptWithAI(receipt) {
       response = await request(path, {method: 'POST', body: JSON.stringify({approval: response.approval})});
     }
     check.status = response.status === 'preview' ? 'cancelled' : response.status;
+    if (check.status === 'unavailable') check.message = response.message;
     check.suggestions = response.suggestions || [];
-  } catch (_) {
+  } catch (error) {
     check.status = 'unavailable';
+    check.message = error.message;
   }
   if (activeReceiptCheck(check)) {
     if (!reviewFormDirty) check.editors = receiptAIEditors(parsedItems);
     renderReceiptAI(check);
   }
 }
+
+aiReviewRetry.addEventListener('click', () => {
+  if (!activeReceiptCheck(receiptAICheck) || receiptAICheck.status !== 'unavailable') return;
+  receiptAICheck = null;
+  checkReceiptWithAI(currentReceipt);
+});
 
 const duplicateReview = document.querySelector('#duplicate-review');
 const duplicateComparison = document.querySelector('#duplicate-comparison');
