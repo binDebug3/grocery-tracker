@@ -5,17 +5,16 @@ for a local installation and [optional setup](OPTIONAL.md) for OIDC and AI.
 
 ## Deploy source changes to VM 101
 
-Commit your changes and push them to `origin/main`, then run this from your
-local checkout:
+Commit your changes and push them to `origin/main`, then run this from
+`/home/dallin/repos/grocery-tracker` on VM 101:
 
 ```sh
 ./deploy.sh
 ```
 
-The script connects to VM 101 over SSH, fast-forwards its clean `main`
-checkout, and rebuilds the live stack with the authentication and AI
-overlays. It waits for the services to become healthy and prints their status
-and the deployed revision.
+The script fast-forwards the live `main` checkout, rebuilds the stack with
+the authentication and AI overlays, and waits for the services to become
+healthy before printing their status and the deployed revision.
 
 ## Run a versioned release
 
