@@ -15,7 +15,11 @@ from typing import Any
 
 from grocery_tracker.data import schema
 from grocery_tracker.data.item_rules import remember_item_category, remember_item_name
-from grocery_tracker.receipts.receipt_parser import PARSER_VERSION, WEIGHT_UNITS, parse_lines
+from grocery_tracker.receipts.receipt_parser import (
+    PARSER_VERSION,
+    WEIGHT_UNITS,
+    parse_lines,
+)
 from grocery_tracker.receipts.receipt_suggestions import build_receipt_suggestions
 
 connect = schema.connect

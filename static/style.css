@@ -1875,8 +1875,59 @@ dialog p {
   main:has(#insights-view:not([hidden])) { padding-top: 12px; }
   main:has(#insights-view:not([hidden])) .topbar { margin-bottom: 8px; }
   #insights-view > .toolbar { gap: 8px; margin-block: 0 10px; align-items: end; }
-  #insights-view > .toolbar select { margin-top: 3px; min-height: 36px; }
   #insight-metrics .metric:first-child { grid-column: auto; }
+}
+
+#home-view, #insights-view { container-type: inline-size; }
+
+#insights-view #insights-period,
+#home-upload #groceries-picker > summary {
+  border: 1px solid light-dark(#a6bba8, #648471);
+  border-radius: 8px;
+  background-color: light-dark(#f4f8f3, #283a30);
+}
+#insights-view #insights-period {
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 6px 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  #insights-view #insights-period:hover,
+  #home-upload #groceries-picker > summary:hover {
+    background-color: light-dark(#e7f1e6, #314738);
+  }
+}
+
+@media (min-width: 651px) {
+  #home-metrics, #insight-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #home-metrics .metric, #insight-metrics .metric {
+    align-content: center;
+    padding: 16px 18px;
+  }
+}
+
+@container (min-width: 850px) {
+  .home-overview {
+    display: grid;
+    grid-template-columns: minmax(330px, 1.15fr) minmax(0, 2fr);
+    align-items: stretch;
+    gap: 14px;
+    margin-bottom: 23px;
+  }
+  .home-overview #home-upload {
+    max-inline-size: none;
+    margin-bottom: 0;
+  }
+  #home-metrics { margin-bottom: 0; }
+  #home-upload[hidden] + #home-metrics { grid-column: 1 / -1; }
+}
+
+@container (min-width: 950px) {
+  #insight-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .rule-create > summary { cursor: pointer; font-weight: 700; }
@@ -1928,9 +1979,9 @@ dialog p {
 #home-upload #groceries-picker summary {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 3px 0;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 9px;
   list-style: none;
 }
 #home-upload #groceries-picker summary::-webkit-details-marker { display: none; }
@@ -1938,12 +1989,17 @@ dialog p {
   content: "";
   width: 6px;
   height: 6px;
-  margin-inline: 2px 4px;
+  flex: none;
+  margin-inline: auto 2px;
+  order: 1;
   border-block-start: 1.5px solid currentColor;
   border-inline-end: 1.5px solid currentColor;
   transform: rotate(45deg);
 }
 #home-upload #groceries-picker[open] summary::before { transform: rotate(135deg); }
+#home-upload #groceries-picker[open] > summary {
+  border-color: light-dark(#668d70, var(--dark-accent));
+}
 #home-upload #groceries-picker summary span { font-weight: 400; }
 #home-upload .selected-photo:only-child {
   grid-column: 1 / -1;

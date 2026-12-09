@@ -7,8 +7,8 @@ import sqlite3
 import uuid
 from typing import Any
 
-from grocery_tracker.receipts.receipt_parser import SMITHS_HEADER, parse_lines
 from grocery_tracker.data.schema import DEFAULT_TRACKER
+from grocery_tracker.receipts.receipt_parser import SMITHS_HEADER, parse_lines
 
 
 def name_for_item(
