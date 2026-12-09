@@ -3,6 +3,20 @@
 Run these commands from the repository root. See the [quick start](README.md#quick-start)
 for a local installation and [optional setup](OPTIONAL.md) for OIDC and AI.
 
+## Deploy source changes to VM 101
+
+Commit your changes and push them to `origin/main`, then run this from your
+local checkout:
+
+```sh
+./deploy.sh
+```
+
+The script connects to VM 101 over SSH, fast-forwards its clean `main`
+checkout, and rebuilds the live stack with the authentication and AI
+overlays. It waits for the services to become healthy and prints their status
+and the deployed revision.
+
 ## Run a versioned release
 
 Download the Compose files from the [GitHub release](https://github.com/binDebug3/grocery-tracker/releases)
