@@ -1,8 +1,36 @@
-# Grocery Tracker
+# Grocery Tracker — self-hosted grocery receipt and price tracking
 
-Grocery Tracker turns receipt photos into a shared purchase history. Upload
-receipts, check the extracted items against the photos, and confirm the
-purchases you want included in spending and price history.
+Grocery Tracker is a self-hosted app that turns receipt photos into a shared
+household purchase history. Upload a receipt, review the store, totals, and
+line items extracted by OCR, then confirm the purchase. Use confirmed receipts
+to track grocery spending by store or category and compare the unit prices
+you paid for repeat purchases.
+
+[Self-host with Docker Compose](#self-host-with-docker-compose) ·
+[Try the local preview](#run-locally) ·
+[Frequently asked questions](#frequently-asked-questions)
+
+![Grocery Tracker demo showing a receipt upload, side-by-side OCR review, an item-name correction, and the confirmed receipt](docs/images/receipt-review.gif)
+
+*Review extracted items against the original receipt photo before confirming a
+purchase. This demo uses a sample receipt.*
+
+## Self-host with Docker Compose
+
+For shared access and automatic receipt OCR, you'll need Docker Compose, an
+HTTPS reverse proxy, and an OpenID Connect (OIDC) provider. Compose builds the
+app and OCR worker from the checkout and runs them alongside OAuth2 Proxy,
+Temporal, and PostgreSQL.
+
+1. Register your app's HTTPS callback and configure the
+   [OIDC provider and environment](COMMANDS.md#configure-oidc-for-a-fresh-installation).
+2. Follow the [startup and verification steps](COMMANDS.md#start-and-verify)
+   to validate your configuration and start the stack.
+3. Sign in, upload a test receipt, review and confirm it, then open **Insights**
+   to see the purchase in your spending history.
+
+See the [backup and rollback instructions](COMMANDS.md#backup-and-rollback)
+before upgrading.
 
 ## Review and insights
 
@@ -53,10 +81,38 @@ and start the web app with:
 GROCERY_TEMPORAL_ADDRESS=127.0.0.1:7233 python -m grocery_tracker.app
 ```
 
-## Run with Docker
+## Frequently asked questions
 
-See the [self-hosting guide](README.public.md) and
-[container commands](COMMANDS.md) for startup, provider setup, and recovery.
+### Can I extract grocery receipt items without a paid AI API?
+
+Yes. The Docker Compose stack includes a RapidOCR worker that extracts text
+from receipt photos. The app parses that text into a draft you can edit before
+confirming. AI-assisted receipt checks and item merge suggestions are optional
+and use a [separately configured provider](COMMANDS.md#configure-optional-ai-receipt-checks).
+
+### Can my household share a grocery tracker?
+
+Yes. Tracker owners can invite other household members from **Settings**.
+Members can review receipts and build a shared purchase history.
+
+### Can I compare grocery prices across stores?
+
+Yes. **Insights** compares unit prices from your confirmed receipts, so you
+can see what you paid for the same item at different stores over time.
+Weight-based prices are normalized to a per-pound basis.
+
+![Rolled oats price history in Grocery Tracker, with a price-per-pound chart and ranges for two stores](docs/images/price-comparison.png)
+
+*Six sample purchases show how price per pound compares across stores and
+package sizes.*
+
+### Where is my receipt data stored, and what should I back up?
+
+The Docker deployment stores SQLite data and receipt photos in the
+`grocery_data` volume. Back up that volume and both Temporal databases,
+`temporal` and `temporal_visibility`, as one recovery set. Keep a separate
+backup of your protected `.env` file.
+[Backup and rollback instructions](COMMANDS.md#backup-and-rollback)
 
 ## Code map
 
@@ -88,11 +144,13 @@ docker build --target worker -t grocery-tracker:worker .
 
 The worker build downloads the OCR models.
 
-## Self-host
+## Publishing to-do list
 
-Use Docker Compose with an HTTPS reverse proxy and an OpenID Connect provider.
-The Grocery checkout includes the app, OCR worker, OAuth proxy, and workflow
-services. Follow the [setup and backup commands](COMMANDS.md).
+- [ ] Set up a CI/CD pipeline.
+- [ ] Automate building the Docker images for releases.
+- [ ] Publish versioned Docker images that self-hosters can pull.
+- [ ] Set up a Python package for distribution on PyPI.
+- [ ] Make the GitHub repository public.
 
 ## Tests
 

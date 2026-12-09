@@ -1,5 +1,5 @@
 import {
-  emptyState, inPeriod, itemRows, label, loadCategories, metric, money, purchaseDate,
+  categories, emptyState, inPeriod, itemRows, label, loadCategories, metric, money, purchaseDate,
   renderBars, request, showView, totalsBy,
 } from './app.js';
 import {manualMergeGroups, scheduleMergeSuggestions} from './merge-review.js';
