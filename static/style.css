@@ -1675,6 +1675,7 @@ dialog p {
   --page-text: light-dark(#1e2923, var(--dark-text));
 }
 :root { background: var(--page-background); color: var(--page-text); }
+.bar-label { color: var(--page-text); }
 
 :root[data-theme] {
   & .surface, & .receipt-row, & .review-form, & .rule-form, & dialog,
