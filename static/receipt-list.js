@@ -56,6 +56,29 @@ const dialog = document.querySelector('#upload-dialog');
 const uploadForm = document.querySelector('#upload-form');
 const homeUpload = document.querySelector('#home-upload');
 const closeUpload = document.querySelector('#close-upload');
+const mobileUpload = window.matchMedia('(max-width: 850px)');
+const receiptCamera = uploadForm.querySelector('[data-file-input="receipt-camera"]');
+const receiptLibrary = uploadForm.querySelector('[data-file-input="receipt-library"]');
+function updateReceiptPhotoActions() {
+  const onHome = uploadForm.parentElement === homeUpload;
+  const hasSelection = selectedPhotos.receipt.length > 0;
+  const libraryFirst = onHome && !mobileUpload.matches;
+  receiptCamera.textContent = onHome
+    ? (hasSelection ? 'Retake photo' : 'Take receipt photo')
+    : 'Take photo';
+  receiptLibrary.textContent = onHome && hasSelection ? 'Replace'
+    : libraryFirst ? 'Upload receipt photo' : 'Choose from library';
+  receiptCamera.classList.toggle('receipt-source-primary', onHome && !libraryFirst);
+  receiptLibrary.classList.toggle('receipt-source-primary', libraryFirst);
+  const firstAction = libraryFirst ? receiptLibrary : receiptCamera;
+  const actions = firstAction.parentElement;
+  if (actions.firstElementChild !== firstAction) {
+    const focused = document.activeElement === firstAction;
+    actions.prepend(firstAction);
+    if (focused) firstAction.focus();
+  }
+}
+mobileUpload.addEventListener('change', updateReceiptPhotoActions);
 function resumeUpload() {
   if (uploadForm.parentElement === dialog) dialog.showModal();
 }
@@ -80,6 +103,7 @@ function renderSelectedPhoto(target) {
     submit.textContent = files.length > 1 ? `Upload & parse ${files.length} receipts` : 'Parse receipt';
     document.querySelector('#receipt-photo-label').textContent = files.length > 1 ? 'Receipt photos' : 'Receipt photo';
     document.querySelector('#groceries-picker').hidden = files.length > 1;
+    updateReceiptPhotoActions();
   }
   for (const url of selectedPhotoUrls[target]) URL.revokeObjectURL(url);
   selectedPhotoUrls[target] = files.map(file => URL.createObjectURL(file));
@@ -91,7 +115,8 @@ function renderSelectedPhoto(target) {
     const image = document.createElement('img'); image.src = url; image.alt = '';
     open.append(image, label(file.name));
     open.addEventListener('click', () => openImage(url, file.name));
-    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove'; remove.textContent = '×';
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove';
+    remove.append(label('×', 'selected-photo-remove-icon'), label('Remove', 'selected-photo-remove-text'));
     remove.setAttribute('aria-label', `Remove ${file.name}`);
     remove.addEventListener('click', () => { files.splice(index, 1); renderSelectedPhoto(target); });
     tile.append(open, remove); preview.append(tile);
@@ -260,7 +285,8 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
   }
   if (!receipt) { message.textContent = 'Choose or take a receipt photo.'; return; }
   if (receipt.size > maxPhotoSize || (groceries && groceries.size > maxPhotoSize)) { message.textContent = 'Each image must be under 15 MB.'; return; }
-  button.disabled = true; message.textContent = ''; dialog.close();
+  const onHome = form.parentElement === homeUpload;
+  button.disabled = true; message.textContent = onHome ? 'Uploading receipt…' : ''; dialog.close();
   document.querySelector('#upload-progress').hidden = false;
   document.querySelector('#open-upload').disabled = true;
 
@@ -286,7 +312,12 @@ document.querySelector('#upload-form').addEventListener('submit', async event =>
       document.querySelector('#processing-banner').textContent = result.warning;
     }
   } catch (error) { message.textContent = error.message; resumeUpload(); }
-  finally { button.disabled = false; document.querySelector('#upload-progress').hidden = true; document.querySelector('#open-upload').disabled = false; }
+  finally {
+    if (message.textContent === 'Uploading receipt…') message.textContent = '';
+    button.disabled = false;
+    document.querySelector('#upload-progress').hidden = true;
+    document.querySelector('#open-upload').disabled = false;
+  }
 });
 
 function setReceipts(value) {
@@ -297,6 +328,7 @@ function placeReceiptUpload(onHome) {
   homeUpload.hidden = !onHome;
   (onHome ? homeUpload : dialog).append(uploadForm);
   closeUpload.hidden = onHome;
+  updateReceiptPhotoActions();
   renderReceiptBatch();
 }
 

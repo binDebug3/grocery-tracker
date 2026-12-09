@@ -11,6 +11,16 @@ from typing import Any
 TOTAL_LABEL = re.compile(
     r"(?:(?:GRAND\s+)?TOTAL(?:\s+DUE)?|\*{2,}\s*BALANCE)[ :]*", re.IGNORECASE
 )
+COSTCO_HEADER = re.compile(r"COSTCO(?:\s+WHOLESALE)?", re.IGNORECASE)
+COSTCO_ITEM = re.compile(
+    r"(?:[^\W\d_]\s+)*(?P<code>\d{4,7})\s+(?P<name>.+)",
+    re.IGNORECASE,
+)
+COSTCO_AMOUNT = re.compile(
+    r"(?:^|\s|(?<=:))\$?(\d{0,5}[.,]\s*\d{2})\s*[A-Z]?$",
+    re.IGNORECASE,
+)
+COSTCO_LEADING_MARKER = re.compile(r"[A-Z]\s+", re.IGNORECASE)
 SMITHS_HEADER = re.compile(r"SMITH(?:['’I])?S", re.IGNORECASE)
 SMITHS_MARKERS = {"FV", "SC", "WT", "IM"}
 QUANTITY_DETAIL = re.compile(
@@ -81,7 +91,7 @@ SPLIT_SUMMARY = re.compile(
 
 
 # Bump when parser output changes so stored initial results remain identifiable.
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"
 
 
 def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
@@ -168,6 +178,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     )
     if reams_header:
         result["merchant"] = reams_header
+    costco = any(COSTCO_HEADER.fullmatch(text) for text in texts[:8])
+    if costco:
+        result.update(merchant="Costco", parser_version="heuristic-10")
     smiths = SMITHS_HEADER.fullmatch(result["merchant"]) is not None
     if smiths:
         result["merchant"] = "Smith's"
@@ -199,6 +212,9 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             if location:
                 city, result["state"], result["zip_code"] = location.groups()
                 result["city"] = city.replace("0", "O").strip()
+    if costco:
+        result.update(_parse_costco_rows(rows))
+        return result
     tax_amounts: list[int] = []
     for text, _ in rows:
         amount = AMOUNT.search(text)
@@ -396,6 +412,100 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         elif len(viable) == 1:
             result["total_cents"] = viable.pop()
     return result
+
+
+def _parse_costco_rows(
+    rows: list[tuple[str, float | None]],
+) -> dict[str, Any]:
+    """Extract Costco line items and the printed purchase summary.
+
+    Parameters
+    ----------
+    rows : list[tuple[str, float | None]]
+        Grouped OCR rows with optional confidence scores.
+
+    Returns
+    -------
+    dict[str, Any]
+        Editable items with source evidence and any printed summary amounts.
+    """
+    fields = {
+        "SUBTOTAL": "subtotal_cents",
+        "TAX": "tax_cents",
+        "TRX": "tax_cents",
+        "TX": "tax_cents",
+        "TOTAL": "total_cents",
+        "TOTAL TAX": "tax_cents",
+    }
+    items: list[dict[str, Any]] = []
+    summary: dict[str, int] = {}
+    prices_started = False
+    summary_started = False
+    # On tilted photos, detached prices can sort above their labels.
+    prices_first = any(
+        text.lstrip("* ").upper() == "TOTAL"
+        and index > 0
+        and COSTCO_AMOUNT.fullmatch(rows[index - 1][0])
+        and (index + 1 == len(rows) or not COSTCO_AMOUNT.fullmatch(rows[index + 1][0]))
+        for index, (text, _) in enumerate(rows)
+    )
+    price_offset = -1 if prices_first else 1
+    for index, (text, _) in enumerate(rows):
+        amount = COSTCO_AMOUNT.search(text)
+        label = (text[: amount.start()] if amount else text).strip(" :")
+        summary_label = " ".join(label.lstrip("* ").upper().split())
+        field = fields.get(summary_label)
+        if field:
+            summary_started = True
+            price_index = index + price_offset
+            if not amount and 0 <= price_index < len(rows):
+                amount = COSTCO_AMOUNT.fullmatch(rows[price_index][0])
+            if amount:
+                summary.setdefault(field, _cents(amount.group(1)))
+            continue
+        if summary_started:
+            continue
+        item = COSTCO_ITEM.fullmatch(label)
+        if not item or not re.search(r"[A-Z]", item["name"], re.IGNORECASE):
+            continue
+        # Grid-style street addresses can start with a four-digit number.
+        if not prices_started and not amount and ADDRESS.fullmatch(text):
+            continue
+        sources = [index]
+        # A skewed line can put the marked price above its item code.
+        previous_source = items[-1]["source_rows"][-1] if items else -1
+        if not amount and index - 1 > previous_source:
+            preceding, _ = rows[index - 1]
+            marker = COSTCO_LEADING_MARKER.match(preceding)
+            if marker or prices_first:
+                offset = marker.end() if marker else 0
+                amount = COSTCO_AMOUNT.fullmatch(preceding[offset:])
+                if amount:
+                    sources.insert(0, index - 1)
+        if not amount and not prices_first and index + 1 < len(rows):
+            amount = COSTCO_AMOUNT.fullmatch(rows[index + 1][0])
+            if amount:
+                sources.append(index + 1)
+        scores = [rows[source][1] for source in sources]
+        known_scores = [score for score in scores if score is not None]
+        name = item["name"][:200]
+        prices_started = prices_started or amount is not None
+        items.append(
+            {
+                "raw_name": name,
+                "item_code": item["code"],
+                "name": name,
+                "category": "Uncategorized",
+                "quantity": "1",
+                "unit": "each",
+                "price_cents": _cents(amount.group(1)) if amount else None,
+                "ocr_confidence": min(known_scores, default=None),
+                "ocr_order": index,
+                "source_rows": sources,
+                "source_text": [rows[source][0] for source in sources],
+            }
+        )
+    return {"items": items, **summary}
 
 
 def _printed_totals(texts: list[str]) -> set[int]:

@@ -288,7 +288,7 @@
         <button type="button" class="close-button" id="close-upload" aria-label="Close">×</button>
       </div>
       <div class="photo-picker">
-        <strong id="receipt-photo-label">Receipt photo</strong>
+        <strong id="receipt-photo-label" class="receipt-photo-label">Receipt photo</strong>
         <div id="receipt-preview" class="selected-photo-grid"></div>
         <div class="photo-actions" role="group" aria-label="Receipt photo">
           <button type="button" data-file-input="receipt-camera">Take photo</button>
@@ -298,7 +298,7 @@
         <input id="receipt-library" type="file" accept="image/*" multiple data-photo-target="receipt" hidden>
       </div>
       <details id="groceries-picker">
-        <summary>Add grocery photo (optional)</summary>
+        <summary>Add grocery photo <span>(optional)</span></summary>
         <div class="photo-picker">
           <div id="groceries-preview" class="selected-photo-grid"></div>
           <div class="photo-actions" role="group" aria-label="Optional grocery photo">

@@ -706,6 +706,10 @@ def save_review(
     clean_items = []
     remembered_items = []
     merchant = str(payload.get("merchant", ""))[:200]
+    code_lengths = {4, 10, 11, 12, 13, 14}
+    costco = merchant.strip().casefold() in {"costco", "costco wholesale"}
+    if costco:
+        code_lengths.update({5, 6, 7})
     for item in items:
         if not isinstance(item, dict):
             raise TypeError("Each item must be an object")
@@ -717,9 +721,10 @@ def save_review(
             raise ValueError("Each item needs a name")
         item_code = str(item.get("item_code", ""))[:14]
         if item_code and (
-            not item_code.isdigit() or len(item_code) not in {4, 10, 11, 12, 13, 14}
+            not item_code.isdigit() or len(item_code) not in code_lengths
         ):
-            raise ValueError("Item codes must contain 4 or 10 to 14 digits")
+            lengths = "4 to 7 or 10 to 14" if costco else "4 or 10 to 14"
+            raise ValueError(f"Item codes must contain {lengths} digits")
         category = str(item.get("category", "Uncategorized")).strip()[:80]
         if not category:
             raise ValueError("Each item needs a category")

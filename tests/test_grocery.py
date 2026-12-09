@@ -1527,6 +1527,90 @@ DUE
     assert all(item["unit"] != "lb" for item in unmatched["items"])
 
 
+def test_costco_checkout_saves_short_codes(tmp_path: Path) -> None:
+    """Keep Costco codes and count the printed purchase tax once.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Isolated temporary data directory.
+    """
+    texts = [
+        "COSTCO",
+        "WHOLESALE",
+        "Spanish Fork #1118",
+        "273 East 1000 North",
+        "Spanish Fork, UT 84660",
+        "SELF-CHECKOUT",
+        "87745 ROTISSERIE 4.99 A",
+        "E 990551 BASIL PESTO",
+        "9.99 E",
+        "E 4.69 E",
+        "1801 MANDARINS",
+        "E 1909722 AP MUFFIN 6.99 E",
+        "E 1627770 CLASSIC BLUE 19.89 E",
+        "SUBTOTAL 46.55",
+        "TAX 1.62",
+        "**** TOTAL",
+        "48. 17",
+        "AMOUNT: $48.17",
+        "A 7.45% TAX 0.37",
+        "E 3.00% TAX 1.25",
+        "TOTAL TAX 1.62",
+        "TOTAL NUMBER OF ITEMS SOLD - 5",
+        "10/16/2026 09:45 1118 203 15 703",
+    ]
+    parsed = parse_lines([{"text": value} for value in texts])
+    assert parsed["merchant"] == "Costco"
+    assert parsed["street"] == "273 East 1000 North"
+    assert parsed["purchased_at"] == "2026-10-16"
+    assert parsed["subtotal_cents"] == 4655
+    assert parsed["tax_cents"] == 162
+    assert parsed["total_cents"] == 4817
+    items = parsed["items"]
+    parsed_item_details = [
+        (item["item_code"], item["name"], item["price_cents"])
+        for item in parsed["items"]
+    ]
+    assert parsed_item_details == [
+        ("87745", "ROTISSERIE", 499),
+        ("990551", "BASIL PESTO", 999),
+        ("1801", "MANDARINS", 469),
+        ("1909722", "AP MUFFIN", 699),
+        ("1627770", "CLASSIC BLUE", 1989),
+    ]
+    assert items[1]["source_text"] == ["E 990551 BASIL PESTO", "9.99 E"]
+    with store.connect(tmp_path) as connection:
+        receipt_id = store.create_receipt(connection, "images/shop.jpg", None)
+        assert store.save_review(connection, receipt_id, parsed)
+        receipt = store.get_receipt(connection, receipt_id)
+        assert receipt is not None
+        assert [item["item_code"] for item in receipt["items"]] == [
+            item["item_code"] for item in items
+        ]
+
+
+def test_costco_tilted_rows_preserve_missing_prices_for_review() -> None:
+    """Read detached prices above their labels on a tilted Costco receipt."""
+    texts = [
+        "COSTCO WHOLESALE",
+        "1909722 AP MUFFIN",
+        "19.89 E",
+        "1627770 CLASSIC BLUE",
+        "26.88",
+        "SUBTOTAL",
+        "0.81",
+        "TRX",
+        "27.69",
+        "TOTAL",
+    ]
+    parsed = parse_lines([{"text": text} for text in texts])
+    assert [item["price_cents"] for item in parsed["items"]] == [None, 1989]
+    assert parsed["subtotal_cents"] == 2688
+    assert parsed["tax_cents"] == 81
+    assert parsed["total_cents"] == 2769
+
+
 def test_receipt_parser_combines_quantity_rows_and_skips_savings() -> None:
     """Treat a quantity detail as part of the preceding coded purchase."""
     suggestions = parse_lines(
