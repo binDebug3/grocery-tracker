@@ -1,5 +1,5 @@
 import {imageDialog, openImage} from './receipt-image.js';
-import {currentPage, emptyState, label, loadHome, money, request, views} from './app.js';
+import {currentPage, emptyState, inPeriod, label, loadHome, money, request, views} from './app.js';
 import {activeTracker} from './settings.js';
 import {openReceiptExport} from './receipt-export.js';
 import {currentReceipt, openReceipt, receiptOpenVersion} from './receipt-review.js';
@@ -16,6 +16,14 @@ let receiptBatch = [];
 let batchUploading = false;
 
 const receiptFilters = document.querySelectorAll('#receipts-view [data-receipt-filter]');
+const receiptPeriod = document.querySelector('#receipt-period');
+const receiptSort = document.querySelector('#receipt-sort');
+receiptPeriod.replaceChildren(...Array.from(
+  document.querySelector('#insights-period').options,
+  option => new Option(option.text, option.value, option.value === 'all'),
+));
+receiptPeriod.value = 'all';
+
 const receiptDateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium', timeZone: 'UTC',
 });
@@ -26,8 +34,12 @@ const receiptStatusLabels = {
   failed: 'Parsing failed',
 };
 
+function receiptDateKey(receipt) {
+  return receipt.purchased_at || receipt.uploaded_at?.slice(0, 10) || '';
+}
+
 function receiptDate(receipt) {
-  const source = receipt.purchased_at || receipt.uploaded_at?.slice(0, 10);
+  const source = receiptDateKey(receipt);
   if (!source) return '';
   const date = new Date(`${source}T00:00:00Z`);
   const formatted = Number.isNaN(date.getTime()) ? source : receiptDateFormat.format(date);
@@ -68,8 +80,15 @@ function renderReceipts() {
       receipt.purchased_at, receipt.uploaded_at, receiptDate(receipt),
     ].some(value => String(value || '').toLowerCase().includes(query));
     const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && (filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed'));
-    return matchesText && matchesStatus;
+    return matchesText && matchesStatus
+      && inPeriod({purchased_at: receiptDateKey(receipt)}, receiptPeriod.value);
   });
+  const sort = receiptSort.value;
+  if (sort === 'added-asc') shown.reverse();
+  if (sort.startsWith('date-')) {
+    const direction = sort === 'date-asc' ? 1 : -1;
+    shown.sort((a, b) => direction * receiptDateKey(a).localeCompare(receiptDateKey(b)));
+  }
   const activeCount = receipts.filter(receipt => !receipt.deleted_at).length;
   const total = filter === 'trash' ? receipts.length - activeCount : activeCount;
   const count = shown.length === total ? String(total) : `${shown.length} of ${total}`;
@@ -90,7 +109,7 @@ function renderReceipts() {
     if (filter === 'trash' && !total) {
       list.append(emptyState('Trash is empty.', 'Receipts you move to Trash appear here.'));
     } else if (activeCount || filter === 'trash') {
-      list.append(emptyState('No matching receipts.', 'Try another search or status.'));
+      list.append(emptyState('No matching receipts.', 'Try another search, status, or time period.'));
     } else {
       list.append(emptyState('Your grocery history starts here.', 'Add a receipt to begin your private archive.'));
     }
@@ -134,6 +153,8 @@ function readFile(file) {
 
 
 document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
+receiptPeriod.addEventListener('change', renderReceipts);
+receiptSort.addEventListener('change', renderReceipts);
 exportButton.addEventListener('click', () => openReceiptExport(exportButton, {
   ids: [...selectedForExport],
   confirmedCount: receipts.filter(canExport).length,

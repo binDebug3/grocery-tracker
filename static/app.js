@@ -43,11 +43,14 @@ async function loadCategories() {
 
 let currentPage = null;
 const backView = document.querySelector('#back-view');
+const insightsPeriod = document.querySelector('#insights-period');
 
-function showView(name, item = null, fromHistory = false, allTime = false) {
+function showView(name, item = null, fromHistory = false, allTime = false, period = insightsPeriod.value) {
   if (!activeTracker) return;
-  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime)) {
+  const insightRangeChanged = name === 'insights' && currentPage?.period !== period;
+  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime || insightRangeChanged)) {
     const page = {name, item, allTime, hasPrevious: !!currentPage};
+    if (name === 'insights') page.period = period;
     if (currentPage) history.pushState(page, '');
     else history.replaceState(page, '');
     currentPage = page;
@@ -72,7 +75,10 @@ function showView(name, item = null, fromHistory = false, allTime = false) {
   });
   if (name === 'home') loadHome();
   if (name === 'receipts') loadReceipts();
-  if (name === 'insights') loadInsights();
+  if (name === 'insights') {
+    insightsPeriod.value = currentPage.period || period;
+    loadInsights();
+  }
   if (name === 'rules') loadRules();
   if (name === 'settings') loadSettings();
   window.scrollTo({top: 0, behavior: 'smooth'});
@@ -118,12 +124,28 @@ function homePeriodPurchases(source, period, today = new Date()) {
   });
 }
 
+function periodBounds(period, today = new Date()) {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const day = today.getDate();
+  const end = new Date(year, month, day + 1);
+  if (period === 'all') return {start: null, end: null};
+  if (period === 'month') return {start: new Date(year, month, 1), end};
+  if (period === 'last-month') {
+    return {start: new Date(year, month - 1, 1), end: new Date(year, month, 1)};
+  }
+  if (period === 'weeks') return {start: new Date(year, month, day - 27), end};
+  const start = new Date(year, month - Number(period), 1);
+  const lastDay = new Date(year, month - Number(period) + 1, 0).getDate();
+  start.setDate(Math.min(day, lastDay));
+  return {start, end};
+}
+
 function inPeriod(purchase, period) {
   if (period === 'all') return true;
   const date = purchaseDate(purchase);
-  if (!date) return false;
-  const cutoff = new Date(); cutoff.setHours(0, 0, 0, 0); cutoff.setMonth(cutoff.getMonth() - Number(period));
-  return date >= cutoff;
+  const {start, end} = periodBounds(period);
+  return date && date >= start && date < end;
 }
 
 function metric(title, value, detail, action) {
@@ -179,8 +201,11 @@ async function loadHome() {
     document.querySelector('#home-category-period').textContent = periodLabel;
     const activeReceipts = receipts.filter(receipt => !receipt.deleted_at);
     const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
+    const spending = periodPurchases.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0);
+    const trips = `${periodPurchases.length} confirmed ${periodPurchases.length === 1 ? 'trip' : 'trips'}`;
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
-      metric(`Spent · ${periodLabel}`, money(periodPurchases.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0)), `${periodPurchases.length} confirmed ${periodPurchases.length === 1 ? 'trip' : 'trips'}`),
+      metric(`Spent · ${periodLabel}`, money(spending), `${trips} →`,
+        () => showView('insights', null, false, false, period)),
       metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(activeReceipts.find(receipt => receipt.status !== 'confirmed').id) : null),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
@@ -191,6 +216,41 @@ async function loadHome() {
 }
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+insightsPeriod.addEventListener('change', () => {
+  if (currentPage?.name !== 'insights') return;
+  currentPage = {...currentPage, period: insightsPeriod.value};
+  history.replaceState(currentPage, '');
+});
+
+const mobileTabs = [...document.querySelectorAll('.bottom-nav [data-view]')];
+const mobileViewport = window.matchMedia('(max-width: 850px)');
+let tabTouch = null;
+document.addEventListener('touchstart', event => {
+  tabTouch = null;
+  if (!mobileViewport.matches || event.touches.length !== 1 || !currentPage
+      || currentPage.name === 'review' || document.querySelector('dialog[open]')
+      || event.target.closest('input, select, textarea, [contenteditable]')) return;
+  const {identifier, clientX, clientY} = event.touches[0];
+  tabTouch = {identifier, clientX, clientY, page: currentPage};
+}, {passive: true});
+document.addEventListener('touchmove', event => {
+  if (tabTouch && Math.abs(event.touches[0].clientY - tabTouch.clientY) > 45) tabTouch = null;
+}, {passive: true});
+document.addEventListener('touchcancel', () => { tabTouch = null; }, {passive: true});
+document.addEventListener('touchend', event => {
+  const start = tabTouch;
+  tabTouch = null;
+  if (!start || start.page !== currentPage || document.querySelector('dialog[open]')) return;
+  const end = [...event.changedTouches].find(touch => touch.identifier === start.identifier);
+  if (!end) return;
+  const distance = end.clientX - start.clientX;
+  if (Math.abs(distance) < 65 || Math.abs(distance) < 2 * Math.abs(end.clientY - start.clientY)) return;
+  const index = mobileTabs.findIndex(tab => tab.getAttribute('aria-current') === 'page');
+  if (index < 0) return;
+  const nextTab = mobileTabs[index + (distance < 0 ? 1 : -1)];
+  if (nextTab) showView(nextTab.dataset.view);
+}, {passive: true});
+
 backView.addEventListener('click', () => history.back());
 const sidebar = document.querySelector('#desktop-sidebar');
 const sidebarToggle = document.querySelector('#sidebar-toggle');
@@ -212,6 +272,6 @@ initializeSettings();
 
 export {
   archivedCategories, categories, cents, currentPage, emptyState, ensureCategory,
-  inPeriod, itemRows, label, loadCategories, loadHome, metric, money, purchaseDate,
+  inPeriod, itemRows, label, loadCategories, loadHome, metric, money, periodBounds, purchaseDate,
   renderBars, request, showView, totalsBy, views,
 };

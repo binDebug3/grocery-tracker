@@ -1,5 +1,5 @@
 import {
-  categories, emptyState, inPeriod, itemRows, label, loadCategories, metric, money, purchaseDate,
+  categories, emptyState, inPeriod, itemRows, label, loadCategories, metric, money, periodBounds, purchaseDate,
   renderBars, request, showView, totalsBy,
 } from './app.js';
 import {manualMergeGroups, scheduleMergeSuggestions} from './merge-review.js';
@@ -243,9 +243,9 @@ function renderSpendingChart() {
   const byCategory = document.querySelector('#spending-group').value === 'category';
   const period = document.querySelector('#insights-period').value;
   const now = new Date();
-  const end = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / millisecondsPerDay;
-  const cutoff = new Date(now);
-  if (period !== 'all') cutoff.setMonth(cutoff.getMonth() - Number(period));
+  const bounds = periodBounds(period, now);
+  const calendarDay = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / millisecondsPerDay;
+  const end = bounds.end ? calendarDay(bounds.end) - 1 : calendarDay(now);
   const events = purchases.flatMap(purchase => {
     const date = purchaseDate(purchase);
     if (!date) return [];
@@ -263,7 +263,7 @@ function renderSpendingChart() {
   }
   const start = period === 'all'
     ? Math.min(end - 7, events.reduce((first, event) => Math.min(first, event.day), end))
-    : Date.UTC(cutoff.getFullYear(), cutoff.getMonth(), cutoff.getDate()) / millisecondsPerDay;
+    : calendarDay(bounds.start);
   const {names, points} = rollingSpending(events, start, end);
   const highest = points.reduce((maximum, point) => Math.max(maximum, point.total), 0);
   if (!highest) {
@@ -277,7 +277,7 @@ function renderSpendingChart() {
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('spending-svg');
-  const x = day => (day - start) * 600 / (end - start);
+  const x = day => end === start ? 300 : (day - start) * 600 / (end - start);
   const y = cents => 150 - cents * 145 / highest;
   const base = points.map(() => 0);
   names.forEach((name, band) => {
@@ -286,8 +286,15 @@ function renderSpendingChart() {
       base[i] += point.values[band];
       return `${x(point.day)},${y(base[i])}`;
     });
-    const area = document.createElementNS(ns, 'polygon');
-    area.setAttribute('points', [...upper, ...lower.reverse()].join(' '));
+    const area = document.createElementNS(ns, end === start ? 'rect' : 'polygon');
+    if (end === start) {
+      area.setAttribute('x', '0');
+      area.setAttribute('width', '600');
+      area.setAttribute('y', y(base[0]));
+      area.setAttribute('height', points[0].values[band] * 145 / highest);
+    } else {
+      area.setAttribute('points', [...upper, ...lower.reverse()].join(' '));
+    }
     area.setAttribute('fill', spendingColors[band]);
     const title = document.createElementNS(ns, 'title'); title.textContent = name; area.append(title);
     svg.append(area);

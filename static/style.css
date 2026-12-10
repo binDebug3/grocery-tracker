@@ -1891,12 +1891,14 @@ dialog p {
 #home-view, #insights-view { container-type: inline-size; }
 
 #insights-view #insights-period,
+.receipt-range-tools select,
 #home-upload #groceries-picker > summary {
   border: 1px solid light-dark(#a6bba8, #648471);
   border-radius: 8px;
   background-color: light-dark(#f4f8f3, #283a30);
 }
-#insights-view #insights-period {
+#insights-view #insights-period,
+.receipt-range-tools select {
   min-height: 44px;
   margin-top: 4px;
   padding: 6px 10px;
@@ -1905,6 +1907,7 @@ dialog p {
 }
 @media (hover: hover) {
   #insights-view #insights-period:hover,
+  .receipt-range-tools select:hover,
   #home-upload #groceries-picker > summary:hover {
     background-color: light-dark(#e7f1e6, #314738);
   }
@@ -1918,6 +1921,16 @@ dialog p {
     align-content: center;
     padding: 16px 18px;
   }
+}
+
+@media (max-width: 650px) {
+  #home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #home-metrics .metric:first-child { grid-column: auto; }
+  #home-metrics .metric strong { overflow-wrap: anywhere; }
+}
+
+:root[data-theme] #product-list .repeat-purchase :is(.product-name, .product-history, .insight-item-date) {
+  color: light-dark(#245738, #fff);
 }
 
 @container (min-width: 850px) {
@@ -2238,7 +2251,7 @@ dialog p {
 .receipt-list-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "search search" "filters trash" "count count";
+  grid-template-areas: "search search" "range range" "filters trash" "count count";
   align-items: center;
   margin-bottom: 7px;
 }
@@ -2255,6 +2268,14 @@ dialog p {
 }
 .receipt-search-tools > button { min-height: 43px; }
 .receipt-search-tools > button:disabled { opacity: .6; cursor: default; }
+.receipt-range-tools {
+  grid-area: range;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 360px;
+  margin-bottom: 6px;
+}
 .receipt-filters {
   grid-area: filters;
   display: flex;
@@ -2353,7 +2374,7 @@ dialog p {
 #receipt-list .receipt-row-status { margin-inline-end: 0; }
 @media (max-width: 850px) {
   .receipt-list-controls {
-    grid-template-areas: "search search" "filters filters" "count trash";
+    grid-template-areas: "search search" "range range" "filters filters" "count trash";
   }
   .receipt-search-tools .search-field { width: auto; flex: 1 1 155px; }
   .receipt-search-tools .search-field input, .receipt-search-tools > button,

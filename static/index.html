@@ -58,6 +58,15 @@
             <button type="button" class="secondary-button" id="export-receipt-comparisons" disabled>Export comparisons</button>
             <button type="button" class="secondary-button" id="export-purchase-history" disabled>Export purchase CSV</button>
           </div>
+          <div class="receipt-range-tools">
+            <label>Time period<select id="receipt-period"></select></label>
+            <label>Sort by<select id="receipt-sort">
+              <option value="added-desc">Recently added</option>
+              <option value="added-asc">Earliest added</option>
+              <option value="date-desc">Newest purchase</option>
+              <option value="date-asc">Oldest purchase</option>
+            </select></label>
+          </div>
           <div class="receipt-filters" role="group" aria-label="Receipt status">
             <button type="button" data-receipt-filter="all" aria-pressed="true">All</button>
             <button type="button" data-receipt-filter="needs-review" aria-pressed="false">Needs review</button>
@@ -133,7 +142,15 @@
         </div>
       </section>
       <section id="insights-view" class="view" hidden>
-        <div class="toolbar"><label>Time period<select id="insights-period"><option value="1">Past month</option><option value="3" selected>Past 3 months</option><option value="12">Past year</option><option value="all">All time</option></select></label><span id="insights-coverage" class="coverage"></span></div>
+        <div class="toolbar"><label>Time period<select id="insights-period">
+          <option value="month">This month</option>
+          <option value="last-month">Last month</option>
+          <option value="weeks">Last four weeks</option>
+          <option value="1">Past month</option>
+          <option value="3" selected>Past 3 months</option>
+          <option value="12">Past year</option>
+          <option value="all">All time</option>
+        </select></label><span id="insights-coverage" class="coverage"></span></div>
         <div class="metric-grid" id="insight-metrics"></div>
         <section class="surface coming-up" aria-labelledby="coming-up-title">
           <div class="section-head"><h2 id="coming-up-title">Coming Up</h2><span>Next 7 days</span><button type="button" id="coming-up-close" class="close-button" aria-label="Collapse Coming Up" hidden>×</button></div>
