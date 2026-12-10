@@ -1891,8 +1891,7 @@ dialog p {
 #home-view, #insights-view { container-type: inline-size; }
 
 #insights-view #insights-period,
-.receipt-range-tools select,
-#home-upload #groceries-picker > summary {
+.receipt-range-tools select {
   border: 1px solid light-dark(#a6bba8, #648471);
   border-radius: 8px;
   background-color: light-dark(#f4f8f3, #283a30);
@@ -1907,8 +1906,7 @@ dialog p {
 }
 @media (hover: hover) {
   #insights-view #insights-period:hover,
-  .receipt-range-tools select:hover,
-  #home-upload #groceries-picker > summary:hover {
+  .receipt-range-tools select:hover {
     background-color: light-dark(#e7f1e6, #314738);
   }
 }
@@ -1974,152 +1972,13 @@ dialog p {
 .selected-photo-remove-text { display: none; }
 #home-upload {
   margin-bottom: 16px;
-  padding: 10px 12px;
-  max-inline-size: 486px;
+  padding: 15px;
+  max-inline-size: 580px;
+  border-radius: 12px;
   background-color: light-dark(#fcfdfa, #222624);
 }
-.home-upload form { display: grid; gap: 6px; padding: 0; }
-.home-upload .dialog-head h2 { margin: 0; }
-.home-upload .primary-button { justify-self: start; }
-.home-upload .receipt-photo-label,
-.home-upload #upload-message:empty { display: none; }
-#home-upload .photo-picker { border: 0; padding: 0; }
-#home-upload .photo-actions > button {
-  flex: 0 1 auto;
-  min-width: 0;
-  min-height: 34px;
-  padding: 4px 9px;
-  font-size: 14px;
-}
-#home-upload .photo-actions > .receipt-source-primary {
-  background-color: light-dark(#28613f, #a9d9b8);
-  border-color: light-dark(#28613f, #a9d9b8);
-  color: light-dark(#fff, #172b1e);
-}
-#home-upload .photo-actions > .receipt-source-primary:hover {
-  background-color: light-dark(#34794f, #c2e6cb);
-}
-#home-upload #groceries-picker summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 4px 9px;
-  list-style: none;
-}
-#home-upload #groceries-picker summary::-webkit-details-marker { display: none; }
-#home-upload #groceries-picker summary::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
-  margin-inline: auto 2px;
-  order: 1;
-  border-block-start: 1.5px solid currentColor;
-  border-inline-end: 1.5px solid currentColor;
-  transform: rotate(45deg);
-}
-#home-upload #groceries-picker[open] summary::before { transform: rotate(135deg); }
-#home-upload #groceries-picker[open] > summary {
-  border-color: light-dark(#668d70, var(--dark-accent));
-}
-#home-upload #groceries-picker summary span { font-weight: 400; }
-#home-upload .selected-photo:only-child {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  background-color: light-dark(#f3f7f1, #29352d);
-  border-color: light-dark(#b9d0bc, #48564d);
-}
-#home-upload .selected-photo:only-child .selected-photo-open {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-#home-upload .selected-photo:only-child .selected-photo-open img {
-  width: 32px;
-  height: 40px;
-  flex: none;
-  border-radius: 4px;
-}
-#home-upload .selected-photo-open span { color: var(--page-text); }
-#home-upload .selected-photo:only-child .selected-photo-remove {
-  position: static;
-  flex: none;
-  width: auto;
-  height: auto;
-  min-height: 32px;
-  padding: 4px 6px;
-  font-size: 13px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--page-text);
-  box-shadow: none;
-}
-#home-upload .selected-photo:only-child .selected-photo-remove-text { display: inline; }
-#home-upload .selected-photo:only-child .selected-photo-remove-icon { display: none; }
-
-@media (min-width: 851px) {
-  #home-upload {
-    padding: 14px 16px;
-    border-color: light-dark(#d9ded8, #454945);
-  }
-  #home-upload form { gap: 7px; }
-  #home-upload .photo-actions { gap: 4px 10px; }
-  #home-upload .photo-actions > .receipt-source-primary {
-    min-height: 42px;
-    padding-inline: 14px;
-  }
-  #home-upload .receipt-entry-options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 14px;
-  }
-  #home-upload :is(
-    .photo-actions > button:not(.receipt-source-primary),
-    form:has(> button[type="submit"]:not([hidden])) .photo-actions > button,
-    #groceries-picker > summary,
-    #add-manual-receipt
-  ) {
-    min-height: 36px;
-    padding: 4px 2px;
-    border: 0;
-    background: transparent;
-    color: light-dark(#42574a, #c4cec7);
-    font-size: 13px;
-  }
-  #home-upload #groceries-picker > summary::before { margin-inline: 2px; }
-  #home-upload #groceries-picker[open] { flex-basis: 100%; }
-  #home-upload #upload-form > button[type="submit"] {
-    justify-self: end;
-    min-height: 42px;
-    padding-inline: 14px;
-  }
-}
-
-@media (min-width: 851px) and (hover: hover) {
-  #home-upload :is(
-    .photo-actions > button:not(.receipt-source-primary),
-    form:has(> button[type="submit"]:not([hidden])) .photo-actions > button,
-    #groceries-picker > summary,
-    #add-manual-receipt
-  ):hover {
-    background: transparent;
-    color: var(--page-text);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-}
-
 @media (max-width: 850px) {
   #home-upload { max-inline-size: none; }
-  #home-upload form { gap: 8px; }
-  #home-upload .photo-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #home-upload .photo-actions > button { min-height: 44px; padding: 5px 6px; }
-  #home-upload #groceries-picker summary,
-  #home-upload .selected-photo:only-child .selected-photo-remove { min-height: 44px; }
 }
 
 #image-viewer { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
@@ -2675,17 +2534,6 @@ dialog p {
 }
 
 
-.receipt-entry-options {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-}
-.receipt-entry-options > button { min-height: 44px; }
-.receipt-entry-options:has(#groceries-picker[hidden]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 #review-view {
   --review-tile: light-dark(#f5f6f1, #2c2c2c);
 }
@@ -2697,33 +2545,61 @@ dialog p {
   background-color: var(--review-tile);
 }
 
-#upload-dialog #upload-form > .photo-picker,
-#upload-dialog #groceries-picker > .photo-picker {
-  border: 0;
-  background: transparent;
-  padding-inline: 0;
+#upload-dialog { border-radius: 12px; }
+#upload-form { display: grid; gap: 12px; }
+#home-upload #upload-form { padding: 0; }
+#upload-dialog #upload-form { padding: 15px; }
+#upload-form .dialog-head { align-items: center; }
+#upload-form .dialog-head h2 {
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
 }
-#upload-dialog .receipt-entry-options {
-  border-block-start: 1px solid light-dark(#d9ded8, #454945);
-  padding-block-start: 10px;
+#close-upload { min-width: 44px; min-height: 44px; }
+#upload-form .photo-picker { border: 0; padding: 0; }
+#upload-form .photo-actions,
+#upload-form .receipt-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
 }
-#upload-dialog :is(.photo-actions button, #add-manual-receipt, #groceries-picker > summary) {
-  background: transparent;
-  color: var(--page-text);
-  border: 1px solid light-dark(#a6bba8, #74857a);
-  border-radius: 8px;
+#upload-form .receipt-primary-actions {
+  border-inline-end: 2px solid light-dark(#245e43, #acd9bf);
+  padding-inline-end: 10px;
+}
+#upload-form :is(.photo-actions > button, #add-manual-receipt, #groceries-picker > summary) {
+  flex: 0 1 auto;
   min-height: 44px;
   padding: 7px 9px;
-  font-size: 13px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--page-text);
+  font-size: 14px;
 }
-#upload-dialog #groceries-picker > summary {
+#upload-form :is(.photo-actions > .primary-button, #receipt-parse-actions > button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 7px 10px;
+  background: light-dark(#245e43, #acd9bf);
+  color: light-dark(#fff, #142d20);
+}
+#upload-form .photo-actions svg { width: 16px; height: 16px; flex: none; }
+#upload-form #add-manual-receipt { justify-self: end; }
+#upload-form #groceries-picker > summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  width: fit-content;
+  margin-inline-start: auto;
+  list-style: none;
 }
-#upload-dialog #groceries-picker > summary::-webkit-details-marker { display: none; }
-#upload-dialog #groceries-picker > summary::after {
+#upload-form #groceries-picker > summary::-webkit-details-marker { display: none; }
+#upload-form #groceries-picker > summary::after {
   content: "";
   flex: none;
   width: 6px;
@@ -2732,20 +2608,58 @@ dialog p {
   border-inline-end: 1px solid;
   transform: rotate(45deg);
 }
-#upload-dialog #groceries-picker[open] > summary::after { transform: rotate(225deg); }
+#upload-form #groceries-picker[open] > summary::after { transform: rotate(225deg); }
+#upload-form :is(#add-manual-receipt, #groceries-picker > summary) {
+  color: light-dark(#4e6054, #bac8be);
+}
 @media (hover: hover) {
-  #upload-dialog :is(.photo-actions button, #add-manual-receipt, #groceries-picker > summary):hover {
-    background-color: light-dark(#edf3e8, #303832);
+  #upload-form :is(.photo-actions > button:not(.primary-button), #add-manual-receipt, #groceries-picker > summary):hover {
+    background: light-dark(#e1eee4, #2b3b32);
+  }
+  #upload-form :is(.photo-actions > .primary-button, #receipt-parse-actions > button):hover {
+    background: light-dark(#34794f, #c2e6cb);
   }
 }
-#upload-dialog #upload-message:empty { display: none; }
-#upload-dialog #upload-form > button[type="submit"] {
-  justify-self: end;
-  align-self: end;
-  margin-inline-start: auto;
-  min-height: 48px;
-  padding-inline: 20px;
+#upload-form :is([hidden], #upload-message:empty) { display: none; }
+#upload-form .selected-photo:only-child {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-block-end: 1px solid light-dark(#d0dbd2, #424c46);
+  border-radius: 0;
+  background: transparent;
 }
+#upload-form .selected-photo:only-child .selected-photo-open {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+}
+#upload-form .selected-photo:only-child .selected-photo-open img {
+  width: 32px;
+  height: 40px;
+  flex: none;
+  border-radius: 4px;
+}
+#upload-form .selected-photo:only-child .selected-photo-open span { color: var(--page-text); }
+#upload-form .selected-photo:only-child .selected-photo-remove {
+  position: static;
+  flex: none;
+  width: auto;
+  min-height: 44px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--page-text);
+  box-shadow: none;
+  font-size: 13px;
+}
+#upload-form .selected-photo:only-child .selected-photo-remove-text { display: inline; }
+#upload-form .selected-photo:only-child .selected-photo-remove-icon { display: none; }
+
 #review-view .review-layout:has(#receipt-photos[hidden]) {
   grid-template-columns: minmax(0, 1fr);
 }

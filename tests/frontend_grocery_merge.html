@@ -85,6 +85,26 @@
       .replace('<head>', '<head><script>window.fetch = parent.groceryFixtureFetch;<\/script>');
     const element = selector => frame.contentDocument.querySelector(selector);
     await waitFor(() => element('#tracker-select')?.value === 'fixture', 'Tracker did not load');
+    const form = element('#upload-form');
+    const sources = element('#receipt-source-actions');
+    const groceries = element('#groceries-picker');
+    const manualReceipt = element('#add-manual-receipt');
+    const parseButton = element('#receipt-parse-actions button');
+    const uploadButton = element('[data-file-input="receipt-library"]');
+    const alignedRight = button => {
+      const contentEdge = form.querySelector('.dialog-head').getBoundingClientRect().right;
+      return Math.abs(button.getBoundingClientRect().right - contentEdge) <= 1;
+    };
+    function checkEmptyUpload(parent) {
+      if (form.parentElement !== parent || sources.hidden || !groceries.hidden ||
+          manualReceipt.hidden || !parseButton.hidden || !alignedRight(manualReceipt) ||
+          getComputedStyle(sources).justifyContent !== 'flex-end' ||
+          sources.firstElementChild !== uploadButton ||
+          uploadButton.getBoundingClientRect().height < 44) {
+        throw new Error('Initial receipt actions did not match the shared right-aligned layout');
+      }
+    }
+    checkEmptyUpload(element('#home-upload'));
 
     const status = element('#merge-check-status');
     const button = element('#open-merge-suggestions');
@@ -134,19 +154,32 @@
     await waitFor(() => element('#receipt-list .receipt-row'), 'Receipt did not load');
     element('#open-upload').click();
     const uploadDialog = element('#upload-dialog');
+    checkEmptyUpload(uploadDialog);
     const files = new DataTransfer();
     const photo = await fetch('/tests/fixtures/receipt-preview.png').then(response => response.blob());
     files.items.add(new File([photo], 'sample.png', {type: 'image/png'}));
     const library = element('#receipt-library');
-    library.files = files.files;
-    library.dispatchEvent(new Event('change', {bubbles: true}));
-    const parseButton = uploadDialog.querySelector('[type="submit"]');
-    const parseBox = parseButton.getBoundingClientRect();
-    if (parseButton.hidden || parseBox.height < 48 ||
-        parseBox.right <= element('#add-manual-receipt').getBoundingClientRect().right - 1 ||
-        element('#groceries-picker summary').getBoundingClientRect().top !==
-        element('#add-manual-receipt').getBoundingClientRect().top) {
-      throw new Error('Upload actions did not align or emphasize Parse receipt');
+    function selectReceipt() {
+      library.files = files.files;
+      library.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    selectReceipt();
+    if (parseButton.hidden || parseButton.getBoundingClientRect().height < 44 ||
+        !sources.hidden || !manualReceipt.hidden || groceries.hidden ||
+        !alignedRight(groceries.querySelector('summary')) ||
+        getComputedStyle(parseButton.parentElement).justifyContent !== 'flex-end') {
+      throw new Error('Selecting one receipt did not reveal the right-aligned grocery and parse actions');
+    }
+    groceries.open = true;
+    element('#receipt-preview .selected-photo-remove').click();
+    checkEmptyUpload(uploadDialog);
+    if (groceries.open || frame.contentDocument.activeElement !== uploadButton) {
+      throw new Error('Removing the receipt did not reset grocery options and restore focus');
+    }
+    files.items.add(new File([photo], 'second.png', {type: 'image/png'}));
+    selectReceipt();
+    if (!groceries.hidden || parseButton.textContent !== 'Upload & parse 2 receipts') {
+      throw new Error('Batch upload did not keep grocery photos hidden');
     }
     element('#close-upload').click();
     element('#receipt-list .receipt-row').click();

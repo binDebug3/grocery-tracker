@@ -176,29 +176,12 @@ const dialog = document.querySelector('#upload-dialog');
 const uploadForm = document.querySelector('#upload-form');
 const homeUpload = document.querySelector('#home-upload');
 const closeUpload = document.querySelector('#close-upload');
-const mobileUpload = window.matchMedia('(max-width: 850px)');
-const receiptCamera = uploadForm.querySelector('[data-file-input="receipt-camera"]');
 const receiptLibrary = uploadForm.querySelector('[data-file-input="receipt-library"]');
-function updateReceiptPhotoActions() {
-  const onHome = uploadForm.parentElement === homeUpload;
-  const hasSelection = selectedPhotos.receipt.length > 0;
-  const libraryFirst = onHome && !mobileUpload.matches;
-  receiptCamera.textContent = onHome
-    ? (hasSelection ? 'Retake photo' : 'Take receipt photo')
-    : 'Take photo';
-  receiptLibrary.textContent = onHome && hasSelection ? 'Replace'
-    : libraryFirst ? 'Upload receipt photo' : 'Choose from library';
-  receiptCamera.classList.toggle('receipt-source-primary', onHome && !libraryFirst);
-  receiptLibrary.classList.toggle('receipt-source-primary', libraryFirst);
-  const firstAction = libraryFirst ? receiptLibrary : receiptCamera;
-  const actions = firstAction.parentElement;
-  if (actions.firstElementChild !== firstAction) {
-    const focused = document.activeElement === firstAction;
-    actions.prepend(firstAction);
-    if (focused) firstAction.focus();
-  }
-}
-mobileUpload.addEventListener('change', updateReceiptPhotoActions);
+const receiptSourceActions = uploadForm.querySelector('#receipt-source-actions');
+const receiptParseActions = uploadForm.querySelector('#receipt-parse-actions');
+const parseReceiptButton = receiptParseActions.querySelector('button');
+const groceriesPicker = uploadForm.querySelector('#groceries-picker');
+const manualReceiptButton = uploadForm.querySelector('#add-manual-receipt');
 function resumeUpload() {
   if (uploadForm.parentElement === dialog) dialog.showModal();
 }
@@ -212,18 +195,18 @@ document.addEventListener('paste', event => {
   event.preventDefault();
   selectedPhotos.receipt = [image];
   renderSelectedPhoto('receipt');
+  parseReceiptButton.focus();
 });
 function renderSelectedPhoto(target) {
   const preview = document.querySelector(`#${target}-preview`);
   preview.replaceChildren();
   const files = selectedPhotos[target];
   if (target === 'receipt') {
-    const submit = uploadForm.querySelector('[type=submit]');
-    submit.hidden = !files.length;
-    submit.textContent = files.length > 1 ? `Upload & parse ${files.length} receipts` : 'Parse receipt';
-    document.querySelector('#receipt-photo-label').textContent = files.length > 1 ? 'Receipt photos' : 'Receipt photo';
-    document.querySelector('#groceries-picker').hidden = files.length > 1;
-    updateReceiptPhotoActions();
+    receiptSourceActions.hidden = manualReceiptButton.hidden = files.length > 0;
+    receiptParseActions.hidden = parseReceiptButton.hidden = !files.length;
+    parseReceiptButton.textContent = files.length > 1 ? `Upload & parse ${files.length} receipts` : 'Parse receipt';
+    groceriesPicker.hidden = files.length !== 1;
+    if (groceriesPicker.hidden) groceriesPicker.open = false;
   }
   for (const url of selectedPhotoUrls[target]) URL.revokeObjectURL(url);
   selectedPhotoUrls[target] = files.map(file => URL.createObjectURL(file));
@@ -238,14 +221,20 @@ function renderSelectedPhoto(target) {
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'selected-photo-remove';
     remove.append(label('×', 'selected-photo-remove-icon'), label('Remove', 'selected-photo-remove-text'));
     remove.setAttribute('aria-label', `Remove ${file.name}`);
-    remove.addEventListener('click', () => { files.splice(index, 1); renderSelectedPhoto(target); });
+    remove.addEventListener('click', () => {
+      files.splice(index, 1);
+      renderSelectedPhoto(target);
+      const next = preview.querySelectorAll('.selected-photo-remove')[Math.min(index, files.length - 1)];
+      const fallback = target === 'receipt' ? receiptLibrary : groceriesPicker.querySelector('summary');
+      (next || fallback).focus();
+    });
     tile.append(open, remove); preview.append(tile);
   }
 }
 
 function clearSelectedPhotos() {
   uploadForm.reset();
-  document.querySelector('#groceries-picker').open = false;
+  groceriesPicker.open = false;
   for (const target of Object.keys(selectedPhotos)) {
     selectedPhotos[target] = [];
     renderSelectedPhoto(target);
@@ -265,6 +254,7 @@ document.querySelectorAll('[data-photo-target]').forEach(input => {
     selectedPhotos[target] = files;
     input.value = '';
     renderSelectedPhoto(target);
+    if (target === 'receipt') parseReceiptButton.focus();
   });
 });
 const duplicateUploadDialog = document.querySelector('#duplicate-upload-dialog');
@@ -391,7 +381,7 @@ batchNext.addEventListener('click', () => {
   if (next) openReceipt(next.id);
 });
 
-document.querySelector('#add-manual-receipt').addEventListener('click', async event => {
+manualReceiptButton.addEventListener('click', async event => {
   const button = event.currentTarget;
   const message = document.querySelector('#upload-message');
   const tracker = activeTracker?.id;
@@ -474,7 +464,6 @@ function placeReceiptUpload(onHome) {
   homeUpload.hidden = !onHome;
   (onHome ? homeUpload : dialog).append(uploadForm);
   closeUpload.hidden = onHome;
-  updateReceiptPhotoActions();
   renderReceiptBatch();
 }
 

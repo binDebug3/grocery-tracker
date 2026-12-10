@@ -332,32 +332,37 @@
         <button type="button" class="close-button" id="close-upload" aria-label="Close">×</button>
       </div>
       <div class="photo-picker">
-        <strong id="receipt-photo-label" class="receipt-photo-label">Receipt photo</strong>
         <div id="receipt-preview" class="selected-photo-grid"></div>
-        <div class="photo-actions" role="group" aria-label="Receipt photo">
-          <button type="button" data-file-input="receipt-camera">Take photo</button>
-          <button type="button" data-file-input="receipt-library">Choose from library</button>
+        <div class="photo-actions receipt-primary-actions" id="receipt-source-actions" role="group" aria-label="Receipt photo">
+          <button type="button" class="primary-button" data-file-input="receipt-library">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
+            Upload receipt
+          </button>
+          <button type="button" data-file-input="receipt-camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>
+            Take photo
+          </button>
         </div>
         <input id="receipt-camera" type="file" accept="image/*" capture="environment" data-photo-target="receipt" hidden>
         <input id="receipt-library" type="file" accept="image/*" multiple data-photo-target="receipt" hidden>
       </div>
-      <div class="receipt-entry-options">
-        <details id="groceries-picker">
-          <summary>Add grocery photo</summary>
-          <div class="photo-picker">
-            <div id="groceries-preview" class="selected-photo-grid"></div>
-            <div class="photo-actions" role="group" aria-label="Optional grocery photo">
-              <button type="button" data-file-input="groceries-camera">Take photo</button>
-              <button type="button" data-file-input="groceries-library">Choose from library</button>
-            </div>
-            <input id="groceries-camera" type="file" accept="image/*" capture="environment" data-photo-target="groceries" hidden>
-            <input id="groceries-library" type="file" accept="image/*" data-photo-target="groceries" hidden>
+      <button type="button" class="secondary-button" id="add-manual-receipt">Enter receipt manually</button>
+      <details id="groceries-picker" hidden>
+        <summary>Add grocery photo</summary>
+        <div class="photo-picker">
+          <div id="groceries-preview" class="selected-photo-grid"></div>
+          <div class="photo-actions" role="group" aria-label="Optional grocery photo">
+            <button type="button" data-file-input="groceries-camera">Take photo</button>
+            <button type="button" data-file-input="groceries-library">Choose photo</button>
           </div>
-        </details>
-        <button type="button" class="secondary-button" id="add-manual-receipt">Enter receipt manually</button>
-      </div>
+          <input id="groceries-camera" type="file" accept="image/*" capture="environment" data-photo-target="groceries" hidden>
+          <input id="groceries-library" type="file" accept="image/*" data-photo-target="groceries" hidden>
+        </div>
+      </details>
       <span id="upload-message" role="status"></span>
-      <button type="submit" class="primary-button" hidden>Parse receipt</button>
+      <div class="receipt-primary-actions" id="receipt-parse-actions" hidden>
+        <button type="submit" class="primary-button" hidden>Parse receipt</button>
+      </div>
     </form>
   </dialog>
   <dialog id="image-dialog" aria-label="Photo viewer"><button type="button" id="close-image" aria-label="Close photo">×</button><div id="image-viewer"><img id="expanded-image" alt="Enlarged purchase photo"></div></dialog>
