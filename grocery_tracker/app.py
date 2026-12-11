@@ -177,7 +177,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
         actions = {
             "GET": {""},
             "PUT": {"", "draft"},
-            "POST": {"ai-review", "keep-duplicate", "restore", "catalog"},
+            "POST": {
+                "ai-review",
+                "keep-duplicate",
+                "restore",
+                "catalog",
+                "address-suggestions",
+            },
             "DELETE": {""},
         }
         return (receipt_id, action) if action in actions[self.command] else None
@@ -373,6 +379,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     return
                 tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
+                    return
+                if action == "address-suggestions":
+                    self.send_json(
+                        HTTPStatus.OK,
+                        store.suggest_receipt_addresses(
+                            connection, tracker_id, receipt_id, payload
+                        ),
+                    )
                     return
                 if path == "/api/purchase-history":
                     download_purchase_history(self, connection, tracker_id, payload)

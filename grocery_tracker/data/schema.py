@@ -206,6 +206,11 @@ def initialize_schema(
         connection.execute(
             "ALTER TABLE items ADD COLUMN item_code TEXT NOT NULL DEFAULT ''"
         )
+    if "kind" not in item_columns:
+        connection.execute(
+            "ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT 'purchase' "
+            "CHECK (kind IN ('purchase', 'discount'))"
+        )
     for table in ("receipts", "rules", "item_names", "item_categories"):
         table_columns = connection.execute(f"PRAGMA table_info({table})")
         if any(row["name"] == "tracker_id" for row in table_columns):
@@ -236,7 +241,7 @@ def initialize_schema(
         for row in connection.execute(
             "SELECT r.tracker_id, r.merchant, i.raw_name, i.category FROM items i "
             "JOIN receipts r ON r.id = i.receipt_id "
-            "WHERE i.category != 'Uncategorized' "
+            "WHERE i.kind = 'purchase' AND i.category != 'Uncategorized' "
             "ORDER BY r.uploaded_at, i.rowid"
         ):
             connection.execute(

@@ -121,7 +121,7 @@ def category_for_item(
         "SELECT r.merchant, i.item_code, i.raw_name, i.category FROM items i "
         "JOIN receipts r ON r.id = i.receipt_id "
         "WHERE r.tracker_id = ? AND r.status = 'confirmed' AND r.deleted_at IS NULL "
-        "AND i.category != 'Uncategorized' "
+        "AND i.kind = 'purchase' AND i.category != 'Uncategorized' "
         "AND ((? != '' AND i.item_code = ?) "
         "OR (? != '' AND (? OR replace(lower(i.raw_name), ' ', '') = ?)))",
         (
@@ -228,7 +228,7 @@ def list_categories(
         for row in connection.execute(
             "SELECT category FROM item_categories WHERE tracker_id = ? "
             "UNION SELECT i.category FROM items i JOIN receipts r "
-            "ON r.id = i.receipt_id WHERE r.tracker_id = ? "
+            "ON r.id = i.receipt_id WHERE r.tracker_id = ? AND i.kind = 'purchase' "
             "UNION SELECT category FROM rules WHERE tracker_id = ? "
             "UNION SELECT name FROM restored_categories WHERE tracker_id = ?",
             (tracker_id, tracker_id, tracker_id, tracker_id),
@@ -286,7 +286,8 @@ def category_item_counts(
         row["category"]: row["total"]
         for row in connection.execute(
             "SELECT i.category, COUNT(*) AS total FROM items i JOIN receipts r "
-            "ON r.id = i.receipt_id WHERE r.tracker_id = ? GROUP BY i.category",
+            "ON r.id = i.receipt_id WHERE r.tracker_id = ? AND i.kind = 'purchase' "
+            "GROUP BY i.category",
             (tracker_id,),
         )
     }
@@ -533,7 +534,7 @@ def list_rule_suggestions(
         labels["merchant"].add(str(row["merchant"]))
     for row in connection.execute(
         "SELECT i.raw_name, i.name FROM items i JOIN receipts r "
-        "ON r.id = i.receipt_id WHERE r.tracker_id = ?",
+        "ON r.id = i.receipt_id WHERE r.tracker_id = ? AND i.kind = 'purchase'",
         (tracker_id,),
     ):
         labels["match_text"].add(str(row["raw_name"]))

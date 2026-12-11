@@ -27,7 +27,7 @@
     id: 'fixture-receipt', merchant: 'Fixture Market', uploaded_at: '2026-12-06',
     purchased_at: '2026-12-06', status: 'needs_review', revision: 0,
     receipt_image: 'tests/fixtures/receipt-preview.png', items: [], catalog_status: 'complete',
-    suggestions: {merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 250,
+    suggestions: {merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 250, tax_cents: 0, subtotal_cents: 699,
       items: [{name: 'Apple', raw_name: 'APPLE', category: 'Fruit', quantity: '1', unit: 'each', price_cents: 250}]},
   };
   window.groceryFixtureFetch = async (path, options) => {
@@ -43,6 +43,9 @@
       return Response.json({user_id: 'fixture', trackers: [{id: 'fixture', name: 'Fixture'}]});
     }
     if (endpoint === '/api/receipts') return Response.json([receipt]);
+    if (endpoint === '/api/receipts/fixture-receipt/address-suggestions') {
+      return Response.json([{street: '10 Market St', city: 'Boise', state: 'ID', zip_code: '83702'}]);
+    }
     if (endpoint === '/api/receipts/fixture-receipt/draft') {
       savedDraft = {payload: JSON.parse(options.body), updated_at: new Date().toISOString()};
       return Response.json({status: 'saved'});
@@ -186,6 +189,18 @@
     const itemName = () => element('#item-list .item-name input');
     await waitFor(() => itemName()?.value === 'Apple' && !element('#review-view').hidden,
       'Parsed receipt did not open');
+    const heading = element('.items-head h3').getBoundingClientRect();
+    const addItem = element('#add-item').getBoundingClientRect();
+    const itemsHead = element('.items-head').getBoundingClientRect();
+    if (Math.abs(addItem.right - itemsHead.right) > 1 ||
+        Math.abs(addItem.top + addItem.height / 2 - heading.top - heading.height / 2) > 1) {
+      throw new Error('Add item is not right-aligned with the Purchased items title');
+    }
+    await waitFor(() => element('#address-suggestions button'), 'Saved address did not appear');
+    element('#address-suggestions button').click();
+    if (element('[name="street"]').value !== '10 Market St' || !element('#address-suggestions').hidden) {
+      throw new Error('Choosing the saved address did not fill the street and hide suggestions');
+    }
     const retry = element('#retry-receipt-ai');
     await waitFor(() => !retry.hidden && element('#receipt-ai-status').textContent.includes('timed out'),
       'Receipt check did not show a specific failure and retry action');
@@ -222,19 +237,38 @@
     element('#close-image').click();
     itemName().value = 'Honeycrisp apple';
     itemName().dispatchEvent(new Event('input', {bubbles: true}));
+    element('#add-discount').click();
+    const discount = () => element('.item-editor[data-kind="discount"]');
+    const amount = discount().querySelector('.item-price input');
+    if (frame.contentDocument.activeElement !== amount || discount().querySelector('.item-category')) {
+      throw new Error('Discount did not focus its amount or showed a grocery category');
+    }
+    amount.value = '4.49';
+    amount.dispatchEvent(new Event('input', {bubbles: true}));
+    if (element('#receipt-check').dataset.state !== 'match') throw new Error('Discount did not reconcile totals');
+    discount().querySelector('.item-disclosure').click();
+    discount().querySelector('.remove-item').click();
+    if (discount()) throw new Error('Discount did not remove');
+    element('#undo-item-removal').click();
     element('#save-draft').click();
-    await waitFor(() => savedDraft?.payload.items[0]?.name === 'Honeycrisp apple', 'Draft was not saved');
+    await waitFor(() => savedDraft?.payload.items[0]?.name === 'Honeycrisp apple' &&
+      savedDraft.payload.items[1]?.price_text === '4.49', 'Draft was not saved');
     element('[data-view="receipts"]').click();
     await waitFor(() => !element('#receipts-view').hidden, 'Receipt list did not reopen');
     element('#receipt-list .receipt-row').click();
     await waitFor(() => element('#draft-status').textContent === 'Draft restored' && !element('#review-view').hidden,
       'Draft did not restore');
     if (itemName().value !== 'Honeycrisp apple') throw new Error('Restored name did not match the draft');
+    if (discount()?.querySelector('.item-price input').value !== '4.49' ||
+        element('[name="street"]').value !== '10 Market St') {
+      throw new Error('Discount and address did not restore with the saved draft');
+    }
     element('#review-form [type="submit"]').click();
     await waitFor(() => confirmation?.items[0]?.name === 'Honeycrisp apple' &&
-      confirmation.items[0].price_cents === 699 && !element('#home-view').hidden,
+      confirmation.items[0].price_cents === 699 && confirmation.items[1]?.kind === 'discount' &&
+      confirmation.items[1].price_cents === -449 && !element('#home-view').hidden,
       'Receipt did not confirm with the restored draft');
-    result.textContent = 'PASS: merge actions, upload layout, receipt AI retry, cents entry, photo preview, and draft confirmation';
+    result.textContent = 'PASS: merge actions, upload layout, receipt AI retry, cents entry, photo preview, address suggestions, discounts, and draft confirmation';
   } catch (error) {
     result.textContent = `FAIL: ${error.message}`;
   }

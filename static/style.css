@@ -1086,7 +1086,7 @@ dialog p {
   margin-top:18px;
   padding-top:0
 }
-.items-head small {
+#confidence-summary:not([hidden]) {
   display:block;
   margin-top:3px;
   font-size:11px;
@@ -1438,9 +1438,26 @@ dialog p {
   font-size:11px;
   color:#65796b
 }
-.add-item-bottom {
-  display:block;
-  margin:12px 0 0 auto
+.item-add-actions {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:8px;
+  margin-top:12px
+}
+#add-item {
+  flex-shrink:0
+}
+#address-suggestions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+#address-suggestions[hidden] { display:none; }
+#address-suggestions button {
+  text-align:left;
+  overflow-wrap:anywhere;
+  max-width:100%
 }
 .review-form input,.review-form select {
   touch-action:manipulation
@@ -1707,7 +1724,7 @@ dialog p {
   }
   & .fine-print, & label, & .eyebrow, & .section-head span, & .chart-labels,
   & .coverage, & .receipt-row small, & .product-row small, & .comparison-row small,
-  & .rule-card small, & .panel-head p, & .items-head small, & .photo-head span,
+  & .rule-card small, & .panel-head p, & #confidence-summary, & .photo-head span,
   & .item-editor .item-field-label, & .item-editor .item-number,
   & .photo-picker small, & .ocr-panel p, & dialog p, & .close-button,
   & .mobile-link, & .metric-label, & .metric-detail, & .insight-item-date {
@@ -2373,6 +2390,7 @@ dialog p {
 #receipt-preview { max-height: 260px; overflow: auto; }
 
 .item-quantity-fields { display: contents; }
+.item-editor[data-kind="discount"] .remove-item { grid-column:-2 / -1; }
 .item-list-tools, .item-disclosure, .item-name-preview, .item-measured,
 .item-remove-text { display: none; }
 .item-name-label { width: 100%; }
@@ -2511,6 +2529,10 @@ dialog p {
     align-items: end;
     gap: 7px;
     padding-top: 6px;
+  }
+  .item-editor.item-expanded[data-kind="discount"] .item-quantity-fields {
+    grid-template-columns:1fr;
+    justify-items:end;
   }
   .item-editor .item-quantity-fields label { display: grid; gap: 3px; font-size: 12px; }
   #item-list .item-quantity-fields input { min-width: 0; }

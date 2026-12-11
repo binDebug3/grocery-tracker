@@ -408,7 +408,8 @@ def receipt_comparisons(
                 dict(item)
                 for item in connection.execute(
                     "SELECT raw_name, item_code, name, category, quantity, unit, "
-                    "price_cents FROM items WHERE receipt_id = ? ORDER BY position",
+                    "price_cents, kind FROM items WHERE receipt_id = ? "
+                    "ORDER BY position",
                     (row["id"],),
                 )
             ]
@@ -523,7 +524,8 @@ def list_insight_purchases(
             dict(item)
             for item in connection.execute(
                 "SELECT id, raw_name, name, category, quantity, unit, price_cents, item_code "
-                "FROM items WHERE receipt_id = ? ORDER BY position",
+                "FROM items WHERE receipt_id = ? AND kind = 'purchase' "
+                "ORDER BY position",
                 (row["id"],),
             )
         ]
@@ -567,7 +569,7 @@ def update_insight_items(
     with connection:
         for item_id in dict.fromkeys(ids):
             updated = connection.execute(
-                f"UPDATE items SET {field} = ? WHERE id = ? "
+                f"UPDATE items SET {field} = ? WHERE id = ? AND kind = 'purchase' "
                 "AND receipt_id IN (SELECT id FROM receipts WHERE tracker_id = ? "
                 "AND status = 'confirmed' AND deleted_at IS NULL)",
                 (value, item_id, tracker_id),
@@ -588,6 +590,59 @@ def update_insight_items(
                 item["item_code"],
                 value,
             )
+
+
+def suggest_receipt_addresses(
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    receipt_id: str,
+    fields: dict[str, Any],
+) -> list[dict[str, str]]:
+    """Find prior confirmed addresses matching the receipt's current fields.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker to search.
+    receipt_id : str
+        Receipt to exclude from its own suggestions.
+    fields : dict
+        Current merchant and address fields in the editor.
+
+    Returns
+    -------
+    list of dict
+        Distinct saved addresses, most recently used first.
+    """
+    address_fields = ("street", "city", "state", "zip_code")
+    merchant = str(fields.get("merchant", "")).strip().casefold()
+    if not merchant or str(fields.get("street", "")).strip():
+        return []
+    filters = {
+        field: str(fields.get(field, "")).strip().casefold()
+        for field in address_fields[1:]
+    }
+    matches: dict[tuple[str, ...], dict[str, str]] = {}
+    for row in connection.execute(
+        "SELECT merchant, street, city, state, zip_code FROM receipts "
+        "WHERE tracker_id = ? AND id != ? AND status = 'confirmed' "
+        "AND deleted_at IS NULL AND street != '' "
+        "ORDER BY purchased_at DESC, uploaded_at DESC, id DESC",
+        (tracker_id, receipt_id),
+    ):
+        if row["merchant"].strip().casefold() != merchant:
+            continue
+        address = {field: row[field].strip() for field in address_fields}
+        if not address["street"] or any(
+            value and address[field].casefold() != value
+            for field, value in filters.items()
+        ):
+            continue
+        key = tuple(address[field].casefold() for field in address_fields)
+        matches.setdefault(key, address)
+    return list(matches.values())
 
 
 def get_receipt(
@@ -816,12 +871,21 @@ def save_review(
     for item in items:
         if not isinstance(item, dict):
             raise TypeError("Each item must be an object")
+        kind = item.get("kind", "purchase")
+        if kind not in ("purchase", "discount"):
+            raise ValueError("Invalid line item kind")
         price = item.get("price_cents", 0)
-        if not isinstance(price, int) or price < 0:
+        if type(price) is not int or (price >= 0 if kind == "discount" else price < 0):
+            if kind == "discount":
+                raise ValueError("Discount price must be negative cents")
             raise ValueError("Item price must be nonnegative cents")
         name = str(item.get("name", "")).strip()
         if not name:
             raise ValueError("Each item needs a name")
+        if kind == "discount":
+            clean_items.append((name[:200], "", name[:200], "", "", "", price, kind))
+            remembered_items.append(False)
+            continue
         item_code = str(item.get("item_code", ""))[:14]
         if item_code and (
             not item_code.isdigit() or len(item_code) not in code_lengths
@@ -840,6 +904,7 @@ def save_review(
                 str(item.get("quantity", "1"))[:30],
                 str(item.get("unit", "each"))[:30],
                 price,
+                kind,
             )
         )
         remembered_items.append(
@@ -896,6 +961,7 @@ def save_review(
                         "quantity",
                         "unit",
                         "price_cents",
+                        "kind",
                     ),
                     item,
                     strict=True,
@@ -916,11 +982,13 @@ def save_review(
         for position, item in enumerate(clean_items):
             connection.execute(
                 "INSERT INTO items (id, receipt_id, position, raw_name, item_code, "
-                "name, category, quantity, unit, price_cents) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "name, category, quantity, unit, price_cents, kind) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (str(uuid.uuid4()), receipt_id, position, *item),
             )
-            raw_name, item_code, _, category, _, _, _ = item
+            raw_name, item_code, _, category, _, _, _, kind = item
+            if kind == "discount":
+                continue
             if remembered_items[position]:
                 remember_item_name(
                     connection, tracker_id, merchant, raw_name, item_code, item[2]
