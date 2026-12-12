@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import base64
 import binascii
 import json
@@ -11,7 +10,6 @@ import os
 import re
 import socket
 import sqlite3
-import uuid
 from collections.abc import Callable
 from contextlib import closing
 from http import HTTPStatus
@@ -26,10 +24,19 @@ from grocery_tracker.web.ai_requests import (
     review_with_ai,
     suggest_merges_with_ai,
 )
+from grocery_tracker.web.purchase_requests import edit_insight_items, save_price_details
 from grocery_tracker.web.receipt_exports import (
     download_purchase_history,
     download_receipt_comparisons,
 )
+from grocery_tracker.web.receipt_jobs import queue_catalog, queue_receipt
+from grocery_tracker.web.receipt_requests import (
+    keep_duplicate,
+    restore_receipt,
+    start_catalog,
+    upload_receipt,
+)
+from grocery_tracker.web.rule_requests import create_rule, edit_rule
 from grocery_tracker.web.tracker_requests import manage_trackers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,90 +45,17 @@ STATIC_DIR = ROOT / "static"
 MAX_REQUEST_BYTES = 42 * 1024 * 1024
 
 
-def queue_receipt(receipt_id: str) -> None:
-    """Start receipt processing in Temporal when configured.
-
-    Parameters
-    ----------
-    receipt_id : str
-        Receipt to process.
-    """
-    address = os.environ.get("GROCERY_TEMPORAL_ADDRESS")
-    if not address:
-        return
-
-    async def start() -> None:
-        """Start one durable workflow.
-
-        Returns
-        -------
-        None
-            The workflow is started asynchronously.
-        """
-        from temporalio.client import Client
-        from temporalio.common import WorkflowIDConflictPolicy
-        from temporalio.exceptions import TemporalError
-
-        from grocery_tracker.receipts.receipt_workflow import ReceiptWorkflow
-
-        try:
-            client = await Client.connect(address)
-            await client.start_workflow(
-                ReceiptWorkflow.run,
-                receipt_id,
-                id=f"grocery-receipt-{receipt_id}",
-                task_queue="grocery-receipts",
-                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            )
-        except TemporalError as error:
-            raise RuntimeError("Temporal request failed") from error
-
-    asyncio.run(start())
-
-
-def queue_catalog(receipt_id: str, retry: bool = False) -> None:
-    """Start a durable product-code lookup for a saved receipt.
-
-    Parameters
-    ----------
-    receipt_id : str
-        Receipt awaiting name suggestions.
-    retry : bool
-        Whether a previous lookup failed and needs a fresh workflow ID.
-    """
-    address = os.environ.get("GROCERY_TEMPORAL_ADDRESS")
-    if not address:
-        raise RuntimeError("Catalog lookup requires Temporal")
-
-    async def start() -> None:
-        """Submit one idempotent catalog workflow."""
-        from temporalio.client import Client
-        from temporalio.common import WorkflowIDConflictPolicy
-        from temporalio.exceptions import TemporalError
-
-        from grocery_tracker.receipts.receipt_workflow import CatalogWorkflow
-
-        try:
-            client = await Client.connect(address)
-            suffix = f"-{uuid.uuid4().hex[:8]}" if retry else ""
-            await client.start_workflow(
-                CatalogWorkflow.run,
-                receipt_id,
-                id=f"grocery-catalog-{receipt_id}{suffix}",
-                task_queue="grocery-receipts",
-                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            )
-        except TemporalError as error:
-            raise RuntimeError("Temporal catalog request failed") from error
-
-    asyncio.run(start())
-
-
 class GroceryHandler(BaseHTTPRequestHandler):
     """Handle local static pages and receipt API requests."""
 
     def account(self) -> accounts.Account | None:
-        """Identify a request from the configured proxy or local development."""
+        """Identify a request from the configured proxy or local development.
+
+        Returns
+        -------
+        accounts.Account or None
+            Request identity when one can be established.
+        """
         proxy = os.environ.get("GROCERY_AUTH_PROXY")
         if not proxy:
             return accounts.Account("local", "local@example.invalid", True)
@@ -191,7 +125,22 @@ class GroceryHandler(BaseHTTPRequestHandler):
     def tracker_access(
         self, connection: sqlite3.Connection, path: str, receipt_id: str | None = None
     ) -> str | None:
-        """Authorize the selected tracker and any requested receipt or photo."""
+        """Authorize the selected tracker and any requested receipt or photo.
+
+        Parameters
+        ----------
+        connection : sqlite3.Connection
+            Open grocery database.
+        path : str
+            API route or photo path being authorized.
+        receipt_id : str or None
+            Receipt to scope to the selected tracker.
+
+        Returns
+        -------
+        str or None
+            Authorized tracker identifier, or None after sending an error.
+        """
         account = self.account()
         if account is None:
             self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required"})
@@ -262,13 +211,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         return value
 
     def do_GET(self) -> None:
-        """Serve static files, receipts, rules, and original images.
-
-        Returns
-        -------
-        None
-            Response is written to the client.
-        """
+        """Serve static files, receipts, rules, and original images."""
         path = urlsplit(self.path).path
         if path == "/api/trackers" or path.startswith("/api/trackers/"):
             with closing(store.connect(DATA_DIR)) as connection:
@@ -284,51 +227,71 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 tracker_id = self.tracker_access(connection, path, receipt_id)
                 if tracker_id is None:
                     return
-                if path == "/api/receipt-line-search":
-                    query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
-                    self.send_json(
-                        HTTPStatus.OK,
-                        store.search_receipt_lines(connection, tracker_id, query),
-                    )
-                    return
-                collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
-                    "/api/receipts": store.list_receipts,
-                    "/api/insights": store.list_insight_purchases,
-                    "/api/insights/history-links": store.list_purchase_history_links,
-                    "/api/rules": item_rules.list_rules,
-                    "/api/learned-rules": item_rules.list_learned_rules,
-                    "/api/categories": item_rules.list_categories,
-                    "/api/archived-categories": item_rules.list_archived_categories,
-                    "/api/rule-suggestions": item_rules.list_rule_suggestions,
-                }
-                if path in collections:
-                    self.send_json(
-                        HTTPStatus.OK, collections[path](connection, tracker_id)
-                    )
-                    return
-                if receipt_id is not None:
-                    receipt = store.get_receipt(connection, receipt_id)
-                    if receipt is not None:
-                        receipt["duplicate_matches"] = store.duplicate_receipts(
-                            connection, receipt
-                        )
-                    self.send_json(
-                        HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
-                        receipt if receipt else {"error": "Receipt not found"},
-                    )
-                    return
-                if path.startswith("/images/"):
-                    filename = path.removeprefix("/images/")
-                    if "/" not in filename and not filename.startswith("."):
-                        self.send_file(DATA_DIR / "images" / filename)
-                        return
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"})
+                self._read_tracker_resource(connection, path, receipt_id, tracker_id)
             return
         name = "index.html" if path == "/" else path.removeprefix("/")
         if "/" in name or name.startswith("."):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         self.send_file(STATIC_DIR / name)
+
+    def _read_tracker_resource(
+        self,
+        connection: sqlite3.Connection,
+        path: str,
+        receipt_id: str | None,
+        tracker_id: str,
+    ) -> None:
+        """Read an authorized collection, receipt, or image.
+
+        Parameters
+        ----------
+        connection : sqlite3.Connection
+            Open grocery database.
+        path : str
+            API route or photo path.
+        receipt_id : str or None
+            Receipt identifier for receipt reads.
+        tracker_id : str
+            Authorized tracker.
+        """
+        if path == "/api/receipt-line-search":
+            query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
+            self.send_json(
+                HTTPStatus.OK,
+                store.search_receipt_lines(connection, tracker_id, query),
+            )
+            return
+        collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
+            "/api/receipts": store.list_receipts,
+            "/api/insights": store.list_insight_purchases,
+            "/api/insights/history-links": store.list_purchase_history_links,
+            "/api/rules": item_rules.list_rules,
+            "/api/learned-rules": item_rules.list_learned_rules,
+            "/api/categories": item_rules.list_categories,
+            "/api/archived-categories": item_rules.list_archived_categories,
+            "/api/rule-suggestions": item_rules.list_rule_suggestions,
+        }
+        if path in collections:
+            self.send_json(HTTPStatus.OK, collections[path](connection, tracker_id))
+            return
+        if receipt_id is not None:
+            receipt = store.get_receipt(connection, receipt_id)
+            if receipt is not None:
+                receipt["duplicate_matches"] = store.duplicate_receipts(
+                    connection, receipt
+                )
+            self.send_json(
+                HTTPStatus.OK if receipt else HTTPStatus.NOT_FOUND,
+                receipt if receipt else {"error": "Receipt not found"},
+            )
+            return
+        if path.startswith("/images/"):
+            filename = path.removeprefix("/images/")
+            if "/" not in filename and not filename.startswith("."):
+                self.send_file(DATA_DIR / "images" / filename)
+                return
+        self.send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"})
 
     def send_file(self, path: Path) -> None:
         """Serve a file from an already restricted directory.
@@ -360,13 +323,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self) -> None:
-        """Accept new receipt uploads and explicit rules.
-
-        Returns
-        -------
-        None
-            Response is written to the client.
-        """
+        """Accept new receipt uploads and explicit rules."""
         try:
             payload = self.read_json()
             path = urlsplit(self.path).path
@@ -388,144 +345,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 tracker_id = self.tracker_access(connection, path, receipt_id or None)
                 if tracker_id is None:
                     return
-                if action == "address-suggestions":
-                    self.send_json(
-                        HTTPStatus.OK,
-                        store.suggest_receipt_addresses(
-                            connection, tracker_id, receipt_id, payload
-                        ),
-                    )
+                if self._post_with_connection(
+                    connection, path, receipt_id, action, tracker_id, payload
+                ):
                     return
-                if path == "/api/insights/history-links":
-                    self.send_json(
-                        HTTPStatus.OK,
-                        store.change_purchase_history_links(
-                            connection, tracker_id, payload
-                        ),
-                    )
-                    return
-                if path == "/api/purchase-history":
-                    download_purchase_history(self, connection, tracker_id, payload)
-                    return
-                if path == "/api/receipt-comparisons":
-                    download_receipt_comparisons(
-                        self, connection, DATA_DIR, tracker_id, payload
-                    )
-                    return
-                if path == "/api/receipts" and payload.get("manual") is True:
-                    if "receipt_image" in payload or "groceries_image" in payload:
-                        raise ValueError(
-                            "Manual receipts cannot include uploaded images"
-                        )
-                    new_id = store.create_receipt(connection, None, None, tracker_id)
-                    self.send_json(HTTPStatus.CREATED, {"id": new_id})
-                    return
-            if path == "/api/receipts":
-                encoded = payload.get("receipt_image")
-                if not isinstance(encoded, str):
-                    raise ValueError("A receipt image is required")
-                optional = payload.get("groceries_image")
-                if optional is not None and not isinstance(optional, str):
-                    raise TypeError("Grocery photo must be an image")
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    connection.execute("BEGIN IMMEDIATE")
-                    receipt_image = store.save_image(DATA_DIR, encoded)
-                    existing = store.find_receipt_photo(
-                        connection, tracker_id, receipt_image
-                    )
-                    if existing and payload.get("allow_duplicate") is not True:
-                        connection.rollback()
-                        self.send_json(
-                            HTTPStatus.CONFLICT,
-                            {
-                                "code": "duplicate_photo",
-                                "receipt_id": existing,
-                                "error": "This photo is already in this tracker.",
-                            },
-                        )
-                        return
-                    grocery_image = (
-                        store.save_image(DATA_DIR, optional)
-                        if optional is not None
-                        else None
-                    )
-                    receipt_id = store.create_receipt(
-                        connection, receipt_image, grocery_image, tracker_id
-                    )
-                try:
-                    queue_receipt(receipt_id)
-                except (OSError, RuntimeError, TimeoutError) as error:
-                    self.log_error("Temporal start failed: %s", error)
-                    self.send_json(
-                        HTTPStatus.ACCEPTED,
-                        {
-                            "id": receipt_id,
-                            "status": "uploaded",
-                            "warning": "Saved; processing is unavailable",
-                        },
-                    )
-                    return
-                self.send_json(HTTPStatus.CREATED, {"id": receipt_id})
-                return
-            if path == "/api/rules":
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    rule_id = item_rules.create_rule(connection, payload, tracker_id)
-                self.send_json(HTTPStatus.CREATED, {"id": rule_id})
-                return
-            if action == "keep-duplicate":
-                other = payload.get("receipt_id")
-                if not isinstance(other, str):
-                    raise TypeError("Choose a receipt to compare")
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    connection.execute("BEGIN IMMEDIATE")
-                    saved = store.keep_duplicate_receipts(
-                        connection, tracker_id, receipt_id, other
-                    )
-                self.send_json(
-                    HTTPStatus.OK if saved else HTTPStatus.NOT_FOUND,
-                    {"status": "kept"}
-                    if saved
-                    else {"error": "Receipt pair unavailable"},
-                )
-                return
-            if action == "restore":
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    restored = store.set_receipt_trashed(
-                        connection, receipt_id, False, tracker_id=tracker_id
-                    )
-                self.send_json(
-                    HTTPStatus.OK if restored else HTTPStatus.NOT_FOUND,
-                    {"status": "restored"}
-                    if restored
-                    else {"error": "Receipt not found"},
-                )
-                return
-            if action == "catalog":
-                with closing(store.connect(DATA_DIR)) as connection, connection:
-                    receipt = store.get_receipt(connection, receipt_id)
-                if receipt is None:
-                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Receipt not found"})
-                    return
-                if receipt["status"] != "needs_review" or not receipt["suggestions"]:
-                    self.send_json(HTTPStatus.CONFLICT, {"error": "OCR is not ready"})
-                    return
-                if receipt["catalog_status"] == "complete":
-                    self.send_json(HTTPStatus.OK, {"status": "complete"})
-                    return
-                try:
-                    queue_catalog(
-                        receipt_id, retry=receipt["catalog_status"] == "failed"
-                    )
-                except (OSError, RuntimeError, TimeoutError) as error:
-                    self.log_error("Catalog workflow start failed: %s", error)
-                    self.send_json(
-                        HTTPStatus.SERVICE_UNAVAILABLE,
-                        {"error": "Name lookup is temporarily unavailable"},
-                    )
-                    return
-                self.send_json(HTTPStatus.ACCEPTED, {"status": "processing"})
-                return
-            self.send_error(HTTPStatus.NOT_FOUND)
+            self._post_write(path, receipt_id, action, tracker_id, payload)
         except (TypeError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
             self.send_json(
                 HTTPStatus.BAD_REQUEST,
@@ -536,14 +360,109 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 },
             )
 
-    def do_PUT(self) -> None:
-        """Save a human-reviewed receipt.
+    def _post_write(
+        self,
+        path: str,
+        receipt_id: str,
+        action: str,
+        tracker_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """Dispatch authorized writes that manage their own connections.
+
+        Parameters
+        ----------
+        path : str
+            API route.
+        receipt_id : str
+            Receipt identifier when the route targets a receipt.
+        action : str
+            Receipt route suffix.
+        tracker_id : str
+            Authorized tracker.
+        payload : dict[str, Any]
+            Submitted request fields.
+        """
+        if path == "/api/receipts":
+            upload_receipt(self, DATA_DIR, tracker_id, payload, queue_receipt)
+            return
+        if path == "/api/rules":
+            create_rule(self, DATA_DIR, tracker_id, payload)
+            return
+        if action == "keep-duplicate":
+            keep_duplicate(self, DATA_DIR, tracker_id, receipt_id, payload)
+            return
+        if action == "restore":
+            restore_receipt(self, DATA_DIR, tracker_id, receipt_id)
+            return
+        if action == "catalog":
+            start_catalog(self, DATA_DIR, receipt_id, queue_catalog)
+            return
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def _post_with_connection(
+        self,
+        connection: sqlite3.Connection,
+        path: str,
+        receipt_id: str,
+        action: str,
+        tracker_id: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        """Handle POST actions that share the authorization connection.
+
+        Parameters
+        ----------
+        connection : sqlite3.Connection
+            Database connection used for authorization.
+        path : str
+            API route.
+        receipt_id : str
+            Receipt identifier when the route targets a receipt.
+        action : str
+            Receipt route suffix.
+        tracker_id : str
+            Authorized tracker.
+        payload : dict[str, Any]
+            Submitted request fields.
 
         Returns
         -------
-        None
-            Response is written to the client.
+        bool
+            Whether a response was sent.
         """
+        if action == "address-suggestions":
+            self.send_json(
+                HTTPStatus.OK,
+                store.suggest_receipt_addresses(
+                    connection, tracker_id, receipt_id, payload
+                ),
+            )
+            return True
+        if path == "/api/insights/history-links":
+            self.send_json(
+                HTTPStatus.OK,
+                store.change_purchase_history_links(connection, tracker_id, payload),
+            )
+            return True
+        if path == "/api/purchase-history":
+            download_purchase_history(self, connection, tracker_id, payload)
+            return True
+        if path == "/api/receipt-comparisons":
+            download_receipt_comparisons(
+                self, connection, DATA_DIR, tracker_id, payload
+            )
+            return True
+        if path == "/api/receipts" and payload.get("manual") is True:
+            if "receipt_image" in payload or "groceries_image" in payload:
+                raise ValueError("Manual receipts cannot include uploaded images")
+            new_id = store.create_receipt(connection, None, None, tracker_id)
+            self.send_json(HTTPStatus.CREATED, {"id": new_id})
+            return True
+        return False
+
+    def do_PUT(self) -> None:
+        """Save a human-reviewed receipt."""
         path = urlsplit(self.path).path
         route = self.receipt_route(path)
         if (
@@ -561,67 +480,13 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 if tracker_id is None:
                     return
                 if path == "/api/rules":
-                    with connection:
-                        changed = item_rules.change_rule(
-                            connection, tracker_id, payload
-                        )
-                    self.send_json(
-                        HTTPStatus.OK if changed else HTTPStatus.NOT_FOUND,
-                        {"status": "saved"}
-                        if changed
-                        else {"error": "Rule is unavailable"},
-                    )
+                    edit_rule(self, connection, tracker_id, payload)
                     return
                 if path == "/api/insights/price-details":
-                    item_id = str(payload.get("item_id", ""))
-                    available = connection.execute(
-                        "SELECT items.id FROM items JOIN receipts ON "
-                        "receipts.id = items.receipt_id WHERE items.id = ? "
-                        "AND receipts.tracker_id = ? AND receipts.deleted_at IS NULL",
-                        (item_id, tracker_id),
-                    ).fetchone()
-                    if available is None:
-                        self.send_json(
-                            HTTPStatus.NOT_FOUND, {"error": "Item unavailable"}
-                        )
-                        return
-                    details = payload.get("details", {})
-                    if not isinstance(details, dict):
-                        raise ValueError("Details must be an object")
-                    allowed = {"variant", "quantity", "unit", "county", "confirmed"}
-                    if set(details) - allowed or any(
-                        not isinstance(value, (str, bool)) or len(str(value)) > 300
-                        for value in details.values()
-                    ):
-                        raise ValueError("Invalid comparison details")
-                    if details.get("confirmed") is True:
-                        quantity = float(str(details.get("quantity", "0")))
-                        if not 0 < quantity < 1_000_000:
-                            raise ValueError("Quantity must be positive and finite")
-                        if not all(
-                            str(details.get(key, "")).strip()
-                            for key in ("variant", "unit")
-                        ):
-                            raise ValueError("Variant and unit are required")
-                    with connection:
-                        connection.execute(
-                            "INSERT INTO price_details VALUES (?, ?) ON CONFLICT(item_id) "
-                            "DO UPDATE SET details = excluded.details",
-                            (item_id, json.dumps(details)),
-                        )
-                    self.send_json(HTTPStatus.OK, {"status": "saved"})
+                    save_price_details(self, connection, tracker_id, payload)
                     return
                 if path == "/api/insights/items":
-                    store.update_insight_items(connection, tracker_id, payload)
-                    self.send_json(
-                        HTTPStatus.OK,
-                        {
-                            "status": "updated",
-                            "history_links": store.list_purchase_history_links(
-                                connection, tracker_id
-                            ),
-                        },
-                    )
+                    edit_insight_items(self, connection, tracker_id, payload)
                     return
                 if action == "draft":
                     saved = store.save_review_draft(

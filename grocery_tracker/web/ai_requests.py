@@ -238,7 +238,10 @@ def ai_failure_message(error: Exception) -> str:
     if isinstance(reason, TimeoutError):
         return "The AI model timed out. Try again when the model is ready."
     if isinstance(error, OSError):
-        return "Grocery could not connect to the AI provider. Check its address and network."
+        return (
+            "Grocery could not connect to the AI provider. "
+            "Check its address and network."
+        )
     return "The AI provider did not return a usable answer. Check the configured model."
 
 

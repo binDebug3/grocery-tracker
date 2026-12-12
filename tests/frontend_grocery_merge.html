@@ -24,6 +24,7 @@
   let confirmation = null;
   let mergeUpdate = null;
   let receiptChecks = 0;
+  let keptDuplicate = null;
   let historyLinks = {};
   const purchases = [{
     id: 'purchase', merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 500,
@@ -38,6 +39,11 @@
     receipt_image: 'tests/fixtures/receipt-preview.png', items: [], catalog_status: 'complete',
     suggestions: {merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 250, tax_cents: 0, subtotal_cents: 699,
       items: [{name: 'Apple', raw_name: 'APPLE', category: 'Fruit', quantity: '1', unit: 'each', price_cents: 250}]},
+  };
+  const duplicate = {
+    id: 'fixture-duplicate', merchant: receipt.merchant,
+    purchased_at: receipt.purchased_at, total_cents: 250,
+    receipt_image: receipt.receipt_image,
   };
   window.groceryFixtureFetch = async (path, options) => {
     const endpoint = new URL(path, location.origin).pathname;
@@ -65,6 +71,10 @@
         ? {status: 'unavailable', message: 'The AI model timed out.'}
         : {status: 'checked', suggestions: []});
     }
+    if (endpoint === '/api/receipts/fixture-receipt/keep-duplicate') {
+      keptDuplicate = JSON.parse(options.body).receipt_id;
+      return Response.json({status: 'kept'});
+    }
     if (endpoint === '/api/receipts/fixture-receipt') {
       if (options.method === 'PUT') {
         confirmation = JSON.parse(options.body);
@@ -72,7 +82,10 @@
         receipt.status = 'confirmed';
         return Response.json({status: 'confirmed'});
       }
-      return Response.json({...receipt, draft: savedDraft});
+      return Response.json({
+        ...receipt, draft: savedDraft,
+        duplicate_matches: keptDuplicate ? [] : [duplicate],
+      });
     }
     if (endpoint === '/api/categories') return Response.json(['Fruit', 'Uncategorized']);
     if (endpoint === '/api/insights') return Response.json(purchases);
@@ -262,6 +275,14 @@
     await waitFor(() => element('#image-dialog').open && imageLoaded('#expanded-image'),
       'Enlarged receipt image did not load');
     element('#close-image').click();
+    element('#open-duplicate-comparison').click();
+    await waitFor(() => element('#duplicate-comparison').open &&
+      element('#duplicate-sides').children.length === 2,
+      'Duplicate comparison did not show both receipts');
+    element('#keep-duplicate-comparison').click();
+    await waitFor(() => keptDuplicate === duplicate.id &&
+      element('#duplicate-review').hidden && !element('#duplicate-comparison').open,
+      'Keeping the duplicate did not dismiss the comparison');
     itemName().value = 'Honeycrisp apple';
     itemName().dispatchEvent(new Event('input', {bubbles: true}));
     element('#add-discount').click();
@@ -406,7 +427,7 @@
     element('#save-history-link').click();
     await waitFor(() => !element('#history-links').open && historyLinks.fixture?.[1][0] === 'yellow squash',
       'Manual linking missed the differently named one-time variant');
-    result.textContent = 'PASS: merge, receipt review, search, export selection, linked history, price chart, and receipt navigation';
+    result.textContent = 'PASS: merge, receipt review, drafts, duplicates, search, export selection, linked history, price chart, and receipt navigation';
   } catch (error) {
     result.textContent = `FAIL: ${error.message}`;
   }

@@ -33,6 +33,13 @@ pythonpath = ["."]
 
 [tool.mypy]
 follow_untyped_imports = true
+strict = true
 
 [tool.ruff]
 src = ["."]
+
+[tool.ruff.lint]
+extend-select = ["C901", "D", "E501", "PLR0912", "PLR0915"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"

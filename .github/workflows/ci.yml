@@ -31,7 +31,20 @@ jobs:
       - name: Test Python
         run: uv run --locked pytest
       - name: Test frontend
-        run: node tests/frontend_grocery_forecast.cjs
+        run: |
+          node tests/frontend_grocery_forecast.cjs
+          node tests/frontend_price_comparison.mjs
+      - name: Report source files over 600 lines
+        shell: bash
+        run: |
+          git ls-files -z -- '*.py' '*.js' '*.cjs' '*.mjs' '*.css' '*.html' \
+            | while IFS= read -r -d '' path; do
+                [[ -f "$path" ]] || continue
+                lines=$(awk 'END { print NR }' "$path")
+                if (( lines > 600 )); then
+                  printf '::warning file=%s::%s lines (target 600 or fewer)\n' "$path" "$lines"
+                fi
+              done
 
   containers:
     needs: checks

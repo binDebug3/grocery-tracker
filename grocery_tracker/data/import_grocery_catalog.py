@@ -78,7 +78,8 @@ def import_off(connection: sqlite3.Connection, path: Path) -> int:
             if not code.isdigit() or not name:
                 continue
             connection.execute(
-                "INSERT OR REPLACE INTO products VALUES (?, 'open_food_facts', ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO products VALUES (?, "
+                "'open_food_facts', ?, ?, ?, ?, ?)",
                 (
                     code,
                     name[:250],

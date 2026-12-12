@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+
+from grocery_tracker.receipts.receipt_types import OCRLine
 
 
-def extract_lines(image_path: Path) -> tuple[str, list[dict[str, Any]]]:
+def extract_lines(image_path: Path) -> tuple[str, list[OCRLine]]:
     """Extract positioned text lines from one stored receipt image.
 
     Parameters
@@ -17,7 +18,7 @@ def extract_lines(image_path: Path) -> tuple[str, list[dict[str, Any]]]:
 
     Returns
     -------
-    tuple[str, list[dict[str, Any]]]
+    tuple[str, list[OCRLine]]
         Engine version and recognized lines in reading order.
     """
     import numpy as np  # type: ignore[import-not-found]
@@ -36,7 +37,7 @@ def extract_lines(image_path: Path) -> tuple[str, list[dict[str, Any]]]:
     boxes = result.boxes if result.boxes is not None else []
     texts = result.txts if result.txts is not None else []
     scores = result.scores if result.scores is not None else []
-    lines = [
+    lines: list[OCRLine] = [
         {
             "text": str(text),
             "confidence": round(float(score), 4),

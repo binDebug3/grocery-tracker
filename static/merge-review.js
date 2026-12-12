@@ -1,3 +1,4 @@
+import {alphabeticalMergeOrder, mergeDestinations, mergeUnitWarning} from './merge-candidates.js';
 import {itemRows, label, request, views} from './app.js';
 import {
   allProductItems, productGroups, purchases, renderProductList, saveInsightItems,
@@ -13,40 +14,6 @@ const mergeMessage = document.querySelector('#merge-message');
 let mergeGroups = [];
 let suggestedMerge = false;
 let mergeSaving = false;
-
-function mergeNameDistance(left, right) {
-  const normalize = name => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  left = normalize(left);
-  right = normalize(right);
-  let previous = Array.from({length: right.length + 1}, (_, index) => index);
-  for (let row = 1; row <= left.length; row++) {
-    const current = [row];
-    for (let column = 1; column <= right.length; column++) {
-      current.push(Math.min(
-        previous[column] + 1, current[column - 1] + 1,
-        previous[column - 1] + Number(left[row - 1] !== right[column - 1]),
-      ));
-    }
-    previous = current;
-  }
-  return previous[right.length] / Math.max(1, left.length, right.length);
-}
-
-function alphabeticalMergeOrder(left, right) {
-  return left.name.localeCompare(right.name) || left.unit.localeCompare(right.unit);
-}
-
-function mergeDestinations(source) {
-  if (!source) return [];
-  const candidates = mergeGroups.filter(group => group.key !== source.key);
-  return candidates
-    .map(group => ({group, distance: mergeNameDistance(source.name, group.name)}))
-    .sort((left, right) =>
-      Number(right.group.unit === source.unit) - Number(left.group.unit === source.unit)
-      || left.distance - right.distance || alphabeticalMergeOrder(left.group, right.group)
-    )
-    .map(({group}) => group);
-}
 
 function mergePicker(field, choices, warning, onChange) {
   const picker = document.querySelector(`#merge-${field}-fields`);
@@ -154,12 +121,6 @@ function selectedMergeDestination() {
   return mergeGroups.find(group => group.key === mergeDestination.value);
 }
 
-function mergeUnitWarning(source, destination) {
-  return source && destination && source.unit !== destination.unit
-    ? `Different units · ${destination.unit} vs ${source.unit}`
-    : '';
-}
-
 const mergeSubmit = mergeForm.querySelector('[type="submit"]');
 function updateMergeSelection() {
   const source = selectedMergeSource();
@@ -176,7 +137,7 @@ const sourcePicker = mergePicker('source', () => mergeGroups, () => '', () => {
 });
 const destinationPicker = mergePicker(
   'destination',
-  () => suggestedMerge ? mergeGroups : mergeDestinations(selectedMergeSource()),
+  () => suggestedMerge ? mergeGroups : mergeDestinations(selectedMergeSource(), mergeGroups),
   group => mergeUnitWarning(selectedMergeSource(), group),
   updateMergeSelection,
 );

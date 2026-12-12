@@ -66,12 +66,16 @@ Reopen an unconfirmed receipt to verify name lookup.
 | Area | Start here |
 | --- | --- |
 | Navigation and tracker selection | [app.js](static/app.js), [settings.js](static/settings.js) |
-| Uploads and receipt history | [receipt-list.js](static/receipt-list.js), [receipt-image.js](static/receipt-image.js) |
-| Receipt editing, drafts, and AI proposals | [receipt-review.js](static/receipt-review.js) |
-| Insights and merge review | [insights.js](static/insights.js), [merge-review.js](static/merge-review.js) |
+| Uploads and receipt history | [receipt-list.js](static/receipt-list.js), [receipt-batch.js](static/receipt-batch.js), [receipt-image.js](static/receipt-image.js) |
+| Receipt editing and drafts | [receipt-review.js](static/receipt-review.js), [receipt-items.js](static/receipt-items.js), [receipt-drafts.js](static/receipt-drafts.js) |
+| Receipt suggestions and duplicate review | [receipt-ai-review.js](static/receipt-ai-review.js), [receipt-duplicates.js](static/receipt-duplicates.js) |
+| Insights and merge review | [insights.js](static/insights.js), [purchase-forecast.js](static/purchase-forecast.js), [product-history.js](static/product-history.js), [history-links.js](static/history-links.js), [merge-review.js](static/merge-review.js) |
 | Browser requests and matching-rule editor | [api.js](static/api.js), [rules.js](static/rules.js) |
-| HTTP routing, AI endpoints, and tracker administration | [app.py](grocery_tracker/app.py), [ai_requests.py](grocery_tracker/web/ai_requests.py), [tracker_requests.py](grocery_tracker/web/tracker_requests.py) |
-| Database and reusable item rules | [schema.py](grocery_tracker/data/schema.py), [store.py](grocery_tracker/data/store.py), [item_rules.py](grocery_tracker/data/item_rules.py) |
+| HTTP routing and receipt processing | [app.py](grocery_tracker/app.py), [receipt_requests.py](grocery_tracker/web/receipt_requests.py), [receipt_jobs.py](grocery_tracker/web/receipt_jobs.py) |
+| Purchase and rule updates | [purchase_requests.py](grocery_tracker/web/purchase_requests.py), [rule_requests.py](grocery_tracker/web/rule_requests.py) |
+| AI endpoints and tracker administration | [ai_requests.py](grocery_tracker/web/ai_requests.py), [tracker_requests.py](grocery_tracker/web/tracker_requests.py) |
+| Database schema and upgrades | [schema.py](grocery_tracker/data/schema.py), [migrations.py](grocery_tracker/data/migrations.py) |
+| Persistence and reusable item rules | [store.py](grocery_tracker/data/store.py), [receipt_records.py](grocery_tracker/data/receipt_records.py), [reviews.py](grocery_tracker/data/reviews.py), [purchase_history.py](grocery_tracker/data/purchase_history.py), [item_rules.py](grocery_tracker/data/item_rules.py) |
 | OCR, parsing, and review enrichment | [worker.py](grocery_tracker/worker.py), [receipt_parser.py](grocery_tracker/receipts/receipt_parser.py), [receipt_suggestions.py](grocery_tracker/receipts/receipt_suggestions.py) |
 
 The worker retains the original OCR and the first parser result separately
@@ -103,8 +107,10 @@ uv run --locked mypy .
 uv run --locked pytest
 ```
 
-Run the offline forecast regression with
-`node tests/frontend_grocery_forecast.cjs`. For the merge workflow, start
+Run the offline frontend regressions with
+`node tests/frontend_grocery_forecast.cjs` and
+`node tests/frontend_price_comparison.mjs`. CI reports hand-maintained
+source files over 600 lines as advisory warnings. For the browser workflow, start
 `python -m http.server --bind 127.0.0.1 8000` from the repository root and open
 `http://127.0.0.1:8000/tests/frontend_grocery_merge.html`. Add `?mobile` to
 test the narrow layout.

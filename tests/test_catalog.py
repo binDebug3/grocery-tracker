@@ -20,7 +20,8 @@ def test_offline_import_matches_repaired_code_and_text(tmp_path: Path) -> None:
     off = tmp_path / "off.csv"
     off.write_text(
         "code\tproduct_name\tbrands\n"
-        "038000331732\tRice Krispies Treats Halloween Mini Marshmallow Bars 60 Count\tKellogg's\n"
+        "038000331732\tRice Krispies Treats Halloween Mini Marshmallow Bars "
+        "60 Count\tKellogg's\n"
     )
     usda = tmp_path / "usda.zip"
     with zipfile.ZipFile(usda, "w") as archive:

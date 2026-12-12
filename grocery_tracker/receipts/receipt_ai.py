@@ -112,49 +112,16 @@ def prepare_check(
         original["line_ids"] = item.get("source_rows", [])
         items.append(original)
     allowed_categories = [name for name in categories if name != "Uncategorized"]
-    issues = [
-        f"Missing {field}"
-        for field in HEADER_FIELDS[:3]
-        if header[field] is None or header[field] == ""
-    ]
-    if any(item["quantity"] == "" for item in items):
-        issues.append("Some printed weights could not be verified")
-    if not items:
-        issues.append("No item rows were parsed")
-    elif any(not item["name"] or item["price_cents"] is None for item in items):
-        issues.append("Some item names or prices are missing")
-    elif all(item.get("price_cents") is not None for item in parsed["items"]):
-        subtotal = sum(item["price_cents"] for item in parsed["items"])
-        printed_subtotal = parsed.get("subtotal_cents")
-        if printed_subtotal is not None and printed_subtotal != subtotal:
-            issues.append(
-                f"Item sum {subtotal} differs from subtotal {printed_subtotal}"
-            )
-        total = header["total_cents"]
-        if total is not None and subtotal + (header["tax_cents"] or 0) != total:
-            issues.append("Item sum plus parsed tax differs from the receipt total")
+    issues = _receipt_issues(
+        header, items, parsed["items"], parsed.get("subtotal_cents")
+    )
     if not issues and not any(
         item["editable_name"]
         or (allowed_categories and item["category"] == "Uncategorized")
         for item in items
     ):
         return None
-    raw_lines = receipt["ocr"]["lines"]
-    indexes = dict.fromkeys(
-        [
-            *range(min(10, len(raw_lines))),
-            *range(max(0, len(raw_lines) - 18), len(raw_lines)),
-        ]
-    )
-    for item in parsed["items"][:100]:
-        for index in item.get("source_rows", []):
-            if type(index) is int and 0 <= index < len(raw_lines):
-                indexes[index] = None
-    lines = {}
-    for index in list(indexes)[:160]:
-        line = str(raw_lines[index].get("text", ""))[:240]
-        if line and not PAYMENT_LINE.search(line):
-            lines[index] = PRIVATE_TOKEN.sub("[redacted]", line)
+    lines = _receipt_evidence_lines(receipt["ocr"]["lines"], parsed["items"])
     if not lines:
         return None
     evidence = {
@@ -180,6 +147,89 @@ def prepare_check(
         "lines": lines,
         "categories": allowed_categories,
     }
+
+
+def _receipt_issues(
+    header: dict[str, Any],
+    items: list[dict[str, Any]],
+    parsed_items: list[dict[str, Any]],
+    printed_subtotal: int | None,
+) -> list[str]:
+    """Describe missing fields and totals that do not reconcile.
+
+    Parameters
+    ----------
+    header : dict[str, Any]
+        Receipt fields included in the provider request.
+    items : list[dict[str, Any]]
+        Bounded set of item fields sent to the provider.
+    parsed_items : list[dict[str, Any]]
+        All parsed items, used to reconcile totals.
+    printed_subtotal : int or None
+        Subtotal printed on the receipt when available.
+
+    Returns
+    -------
+    list[str]
+        Review issues in display order.
+    """
+    issues = [
+        f"Missing {field}"
+        for field in HEADER_FIELDS[:3]
+        if header[field] is None or header[field] == ""
+    ]
+    if any(item["quantity"] == "" for item in items):
+        issues.append("Some printed weights could not be verified")
+    if not items:
+        issues.append("No item rows were parsed")
+    elif any(not item["name"] or item["price_cents"] is None for item in items):
+        issues.append("Some item names or prices are missing")
+    elif all(item.get("price_cents") is not None for item in parsed_items):
+        subtotal = sum(item["price_cents"] for item in parsed_items)
+        if printed_subtotal is not None and printed_subtotal != subtotal:
+            issues.append(
+                f"Item sum {subtotal} differs from subtotal {printed_subtotal}"
+            )
+        total = header["total_cents"]
+        if total is not None and subtotal + (header["tax_cents"] or 0) != total:
+            issues.append("Item sum plus parsed tax differs from the receipt total")
+    return issues
+
+
+def _receipt_evidence_lines(
+    raw_lines: list[dict[str, Any]],
+    parsed_items: list[dict[str, Any]],
+) -> dict[int, str]:
+    """Collect bounded OCR evidence while omitting payment material.
+
+    Parameters
+    ----------
+    raw_lines : list[dict[str, Any]]
+        Full receipt OCR.
+    parsed_items : list[dict[str, Any]]
+        Item suggestions with relevant source row indices.
+
+    Returns
+    -------
+    dict[int, str]
+        Redacted text indexed by original OCR line number.
+    """
+    indexes = dict.fromkeys(
+        [
+            *range(min(10, len(raw_lines))),
+            *range(max(0, len(raw_lines) - 18), len(raw_lines)),
+        ]
+    )
+    for item in parsed_items[:100]:
+        for index in item.get("source_rows", []):
+            if type(index) is int and 0 <= index < len(raw_lines):
+                indexes[index] = None
+    lines = {}
+    for index in list(indexes)[:160]:
+        line = str(raw_lines[index].get("text", ""))[:240]
+        if line and not PAYMENT_LINE.search(line):
+            lines[index] = PRIVATE_TOKEN.sub("[redacted]", line)
+    return lines
 
 
 def check_fingerprint(url: str, body: dict[str, Any]) -> str:
@@ -318,9 +368,10 @@ def suggestion_rows(content: str) -> list[Any]:
         r"^\s*```(?:json)?\s*|\s*```\s*$", "", content, flags=re.IGNORECASE
     )
     result = json.loads(cleaned)
-    if not isinstance(result, dict) or not isinstance(result.get("suggestions"), list):
+    suggestions = result.get("suggestions") if isinstance(result, dict) else None
+    if not isinstance(suggestions, list):
         raise TypeError("Provider response has no suggestions list")
-    return result["suggestions"]
+    return suggestions
 
 
 def prepare_merges(

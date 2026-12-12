@@ -1,3 +1,4 @@
+import {runReceiptBatch as uploadBatch} from './receipt-batch.js';
 import {imageDialog, openImage} from './receipt-image.js';
 import {currentPage, emptyState, inPeriod, label, loadHome, money, request, views} from './app.js';
 import {activeTracker} from './settings.js';
@@ -387,50 +388,22 @@ function startReceiptBatch(files) {
   document.querySelector('#batch-details').open = false;
 }
 
-async function uploadReceiptBatchEntries(entries, onChange) {
-  for (const entry of entries) {
-    entry.state = 'uploading';
-    onChange(entry);
-    try {
-      if (entry.file.size > maxPhotoSize) throw new Error('Image is over 15 MB.');
-      const payload = {receipt_image: await readFile(entry.file)};
-      const receipt = await request('/api/receipts', {method: 'POST', body: JSON.stringify(payload)});
-      Object.assign(entry, {state: 'new', id: receipt.id, warning: receipt.warning});
-    } catch (error) {
-      if (error.details?.code === 'duplicate_photo' && error.details.receipt_id) {
-        Object.assign(entry, {state: 'duplicate', id: error.details.receipt_id, warning: ''});
-      } else {
-        Object.assign(entry, {state: 'failed', warning: error.message});
-      }
-    }
-    onChange(entry);
-  }
-}
-
-async function runReceiptBatch(entries, openFirst = false) {
-  const origin = currentPage;
-  const reviewVersion = receiptOpenVersion;
+function runReceiptBatch(entries, openFirst = false) {
   const upload = document.querySelector('#open-upload');
   const controls = [upload, ...uploadForm.querySelectorAll('[type=submit], [data-file-input]')];
-  batchUploading = true;
-  for (const control of controls) control.disabled = true;
-  let opened = false;
-  try {
-    await uploadReceiptBatchEntries(entries, entry => {
-      renderReceiptBatch();
-      if (openFirst && !opened && entry.state === 'new' && currentPage === origin
-          && receiptOpenVersion === reviewVersion && !dialog.open) {
-        opened = true;
-        void openReceipt(entry.id);
-      }
-    });
-  } finally {
-    batchUploading = false;
-    for (const control of controls) control.disabled = false;
-    renderReceiptBatch();
-    if (!views.home.hidden) void loadHome();
-    if (!views.receipts.hidden) void loadReceipts();
-  }
+  return uploadBatch(entries, openFirst, {
+    maxPhotoSize, readFile, request,
+    getPage: () => currentPage,
+    getReviewVersion: () => receiptOpenVersion,
+    isDialogOpen: () => dialog.open,
+    controls,
+    setUploading: value => { batchUploading = value; },
+    renderReceiptBatch, openReceipt,
+    refreshLists() {
+      if (!views.home.hidden) void loadHome();
+      if (!views.receipts.hidden) void loadReceipts();
+    },
+  });
 }
 
 batchNext.addEventListener('click', () => {
