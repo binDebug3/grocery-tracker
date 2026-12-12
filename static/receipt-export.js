@@ -64,6 +64,7 @@ form.addEventListener('submit', async event => {
   const controller = new AbortController();
   pending = controller;
   submit.disabled = photos.disabled = scope[0].disabled = scope[1].disabled = true;
+  submit.textContent = 'Downloading…';
   status.textContent = 'Preparing download…';
   try {
     const endpoint = csv ? 'purchase-history' : 'receipt-comparisons';

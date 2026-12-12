@@ -2284,6 +2284,7 @@ dialog p {
 }
 #receipt-export-status:empty { display: none; }
 #start-receipt-export { justify-self: start; }
+#start-receipt-export:disabled { cursor: progress; }
 :root[data-theme] .photo-picker .photo-actions button {
   background-color: light-dark(#e0eddf, #355240);
   color: light-dark(#214e33, #e0f7e5);
