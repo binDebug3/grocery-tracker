@@ -45,11 +45,11 @@ let currentPage = null;
 const backView = document.querySelector('#back-view');
 const insightsPeriod = document.querySelector('#insights-period');
 
-function showView(name, item = null, fromHistory = false, allTime = false, period = insightsPeriod.value) {
+function showView(name, item = null, fromHistory = false, allTime = false, period = insightsPeriod.value, receiptLine = null) {
   if (!activeTracker) return;
   const insightRangeChanged = name === 'insights' && currentPage?.period !== period;
-  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime || insightRangeChanged)) {
-    const page = {name, item, allTime, hasPrevious: !!currentPage};
+  if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime || insightRangeChanged || currentPage?.receiptLine !== receiptLine)) {
+    const page = {name, item, allTime, receiptLine, hasPrevious: !!currentPage};
     if (name === 'insights') page.period = period;
     if (currentPage) history.pushState(page, '');
     else history.replaceState(page, '');
@@ -81,7 +81,7 @@ function showView(name, item = null, fromHistory = false, allTime = false, perio
   }
   if (name === 'rules') loadRules();
   if (name === 'settings') loadSettings();
-  window.scrollTo({top: 0, behavior: 'smooth'});
+  if (!receiptLine) window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
 function request(path, options = {}) {
@@ -152,7 +152,7 @@ function metric(title, value, detail, action) {
   const card = document.createElement('div'); card.className = 'metric';
   const top = document.createElement('div'); top.className = 'metric-top'; top.append(label(title, 'metric-label'));
   const number = document.createElement('strong'); number.textContent = value; top.append(number); card.append(top);
-  card.append(label(detail, 'metric-detail'));
+  if (detail) card.append(label(detail, 'metric-detail'));
   if (action) { card.classList.add('metric-action'); card.tabIndex = 0; card.setAttribute('role', 'button'); card.addEventListener('click', action); card.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); action(); } }); }
   return card;
 }
@@ -203,9 +203,11 @@ async function loadHome() {
     const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
     const spending = periodPurchases.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0);
     const trips = `${periodPurchases.length} confirmed ${periodPurchases.length === 1 ? 'trip' : 'trips'}`;
+    const spendingCard = metric(period === 'month' ? 'Spent this month' : `Spent · ${periodLabel}`, money(spending), trips,
+      () => showView('insights', null, false, false, period));
+    spendingCard.classList.add('home-spending');
     const metrics = document.querySelector('#home-metrics'); metrics.replaceChildren(
-      metric(`Spent · ${periodLabel}`, money(spending), `${trips} →`,
-        () => showView('insights', null, false, false, period)),
+      spendingCard,
       metric('Needs review', String(needingReview), needingReview ? 'Open next receipt →' : 'All caught up', needingReview ? () => openReceipt(activeReceipts.find(receipt => receipt.status !== 'confirmed').id) : null),
     );
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
@@ -263,7 +265,7 @@ window.addEventListener('popstate', event => {
   if (!activeTracker || !views[event.state?.name]) return;
   currentPage = event.state;
   const {name, item} = currentPage;
-  if (name === 'review') openReceipt(item, true);
+  if (name === 'review') openReceipt(item, true, currentPage.receiptLine);
   else if (name === 'product') openProduct(item, true, currentPage.allTime);
   else showView(name, null, true);
 });

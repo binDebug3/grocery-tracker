@@ -287,6 +287,7 @@ function addItem(item = {}, placement = 'bottom') {
 
 function buildItemEditor(item) {
   const editor = document.createElement('div'); editor.className = 'item-editor';
+  if (item.id) editor.dataset.lineId = item.id;
   const discount = item.kind === 'discount';
   editor.dataset.kind = discount ? 'discount' : 'purchase';
   if (item.name && item.price_cents == null) editor.classList.add('needs-price');
@@ -1071,7 +1072,7 @@ async function pollReceipt(id) {
   }
 }
 
-async function openReceipt(id, fromHistory = false) {
+async function openReceipt(id, fromHistory = false, lineId = null) {
   const version = ++receiptOpenVersion;
   try {
     if (currentReceipt && currentReceipt.id !== id && reviewFormDirty) await saveDraft();
@@ -1109,7 +1110,26 @@ async function openReceipt(id, fromHistory = false) {
     document.querySelector('#trash-receipt').hidden = !!receipt.deleted_at;
     document.querySelector('#restore-receipt').hidden = !receipt.deleted_at;
     if (!restored) document.querySelector('#draft-status').textContent = '';
-    document.querySelector('#save-message').textContent = receipt.deleted_at ? 'This receipt is in Trash. Restore it to edit.' : receipt.suggestions && receipt.status !== 'confirmed' ? 'Check OCR suggestions against the image before confirming.' : ''; showView('review', id, fromHistory);
+    document.querySelector('#save-message').textContent = receipt.deleted_at
+      ? 'This receipt is in Trash. Restore it to edit.'
+      : receipt.suggestions && receipt.status !== 'confirmed'
+        ? 'Check OCR suggestions against the image before confirming.' : '';
+    const target = lineId && [...document.querySelectorAll('#item-list .item-editor')]
+      .find(editor => editor.dataset.lineId === lineId);
+    showView('review', id, fromHistory, false, undefined, target ? lineId : null);
+    if (target) {
+      requestAnimationFrame(() => {
+        if (version !== receiptOpenVersion || views.review.hidden) return;
+        const bounds = target.getBoundingClientRect();
+        const center = bounds.top + window.scrollY + bounds.height / 2;
+        const space = Math.max(0, window.innerHeight / 2 - center);
+        views.review.style.setProperty('--receipt-target-start-space', `${space}px`);
+        target.classList.add('receipt-line-target');
+        target.scrollIntoView({block: 'center', behavior: 'instant'});
+        target.tabIndex = -1;
+        target.focus({preventScroll: true});
+      });
+    }
     scheduleAddressSuggestions();
     renderReceiptAI(null);
     if (aiPreview.open) aiPreview.close('cancel');

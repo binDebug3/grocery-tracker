@@ -4,20 +4,26 @@ import {
 } from './app.js';
 import {manualMergeGroups, scheduleMergeSuggestions} from './merge-review.js';
 import {openReceipt} from './receipt-review.js';
+import {activeTracker} from './settings.js';
 
 let purchases = [];
+let historyLinks = {};
+let insightsLoadVersion = 0;
 
 function setPurchases(value) { purchases = value; }
 
 function productGroups(source) {
   const groups = new Map();
   for (const item of itemRows(source)) {
-    const quantity = item.comparison_quantity;
-    if (!item.name || !Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(item.price_cents)) continue;
+    const name = item.name?.trim();
     const unit = item.comparison_unit;
-    const key = `${item.name.trim().toLowerCase()}|${unit}`;
-    if (!groups.has(key)) groups.set(key, {key, name: item.name.trim(), unit, observations: []});
-    groups.get(key).observations.push({...item, unit_cents: item.price_cents / quantity});
+    if (!name || !unit) continue;
+    const quantity = item.comparison_quantity;
+    const comparable = Number.isFinite(quantity) && quantity > 0 && Number.isInteger(item.price_cents);
+    const unitCents = comparable ? item.price_cents / quantity : null;
+    const key = `${name.toLowerCase()}|${unit}`;
+    if (!groups.has(key)) groups.set(key, {key, name, unit, observations: []});
+    groups.get(key).observations.push({...item, unit_cents: Number.isFinite(unitCents) ? unitCents : null});
   }
   return [...groups.values()].sort((a, b) => b.observations.length - a.observations.length || a.name.localeCompare(b.name));
 }
@@ -28,7 +34,7 @@ function unitDescription(unit) {
 
 async function saveInsightItems(field, items, value) {
   const ids = new Set(items.map(item => item.id));
-  await request('/api/insights/items', {
+  const result = await request('/api/insights/items', {
     method: 'PUT', body: JSON.stringify({field, item_ids: [...ids], value}),
   });
   for (const purchase of purchases) {
@@ -36,6 +42,7 @@ async function saveInsightItems(field, items, value) {
       if (ids.has(item.id)) item[field] = value;
     }
   }
+  if (result.history_links) historyLinks = result.history_links;
   if (field === 'name') renderComingUp();
   scheduleMergeSuggestions();
 }
@@ -143,6 +150,7 @@ function renameRepeatPurchase(button, group) {
   const message = label('', 'fine-print'); message.setAttribute('role', 'status');
   form.append(input, save, cancelButton, message);
   button.replaceWith(form);
+  input.focus();
   input.select();
   function cancel() {
     form.replaceWith(button);
@@ -181,26 +189,39 @@ function renameRepeatPurchase(button, group) {
 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
+  renderHistoryLinkSuggestions();
   const mergeable = manualMergeGroups();
   document.querySelector('#open-merge').hidden = mergeable.length < 2;
-  const filtered = productGroups(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
-    .filter(group => group.observations.length >= 2 && group.name.toLowerCase().includes(document.querySelector('#product-search').value.trim().toLowerCase()));
+  document.querySelector('#open-history-links').hidden = mergeable.length < 2;
+  const period = document.querySelector('#insights-period').value;
+  const query = document.querySelector('#product-search').value.trim().toLowerCase();
+  const products = productGroups(purchases.filter(purchase => inPeriod(purchase, period)));
+  const filtered = linkedPurchaseGroups(products, historyLinks)
+    .filter(group => group.observations.length >= 2 && (group.variants || [group])
+      .some(variant => variant.name.toLowerCase().includes(query)))
+    .sort((a, b) => b.observations.length - a.observations.length || a.name.localeCompare(b.name));
   document.querySelector('#product-count').textContent = `${filtered.length} items`;
-  if (!filtered.length) { list.append(emptyState('No repeat items yet.', 'Confirm the same item on two receipts to see its price history.')); return; }
+  if (!filtered.length) {
+    list.append(emptyState('No repeat items found.', query ? 'Try another item name.' : 'Confirm more receipts or choose a longer period.'));
+    return;
+  }
   for (const group of filtered) {
     const entry = document.createElement('div'); entry.className = 'repeat-purchase';
     const info = document.createElement('div'); info.className = 'repeat-purchase-info';
     const name = document.createElement('button'); name.className = 'product-name'; name.type = 'button';
-    name.textContent = group.name; name.setAttribute('aria-label', `Rename ${group.name}`);
-    name.addEventListener('click', () => renameRepeatPurchase(name, group));
-    const detail = label(`${group.observations.length} purchases · ${unitDescription(group.unit)}`, 'insight-item-date');
+    name.textContent = group.name;
+    name.addEventListener('click', () => openProduct(group.key));
+    const membership = membersFor(group.key);
+    const variantDetail = membership ? `${membership.length} linked variants` : unitDescription(group.unit);
+    const detail = label(`${group.observations.length} purchases · ${variantDetail}`, 'insight-item-date');
     info.append(name, detail);
-    const prices = group.observations.map(item => item.unit_cents);
-    const history = document.createElement('button'); history.type = 'button'; history.className = 'product-history plain-link';
-    history.textContent = `${money(Math.min(...prices))}–${money(Math.max(...prices))} →`;
-    history.setAttribute('aria-label', `View price history for ${group.name}`);
-    history.addEventListener('click', () => openProduct(group.key));
-    entry.append(info, history); list.append(entry);
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'plain-link rename-product';
+    rename.textContent = 'Rename';
+    rename.setAttribute('aria-label', `Rename ${group.name}${membership ? ` · ${unitDescription(group.unit)}` : ''}`);
+    rename.addEventListener('click', () => renameRepeatPurchase(rename, group));
+    entry.append(info, rename); list.append(entry);
   }
 }
 
@@ -379,6 +400,30 @@ function purchaseForecasts(groups, today) {
   );
 }
 
+function historyIdentity(variant) {
+  return [variant.name.trim().toLowerCase(), variant.unit];
+}
+
+function historyKey([name, unit]) {
+  return `${name}|${unit}`;
+}
+
+function linkedPurchaseGroups(variants, links) {
+  const remaining = new Map(variants.map(variant => [variant.key, variant]));
+  const grouped = [];
+  for (const members of Object.values(links)) {
+    const available = members.map(member => remaining.get(historyKey(member))).filter(Boolean);
+    if (!available.length) continue;
+    grouped.push({
+      ...available[0],
+      variants: available,
+      observations: available.flatMap(variant => variant.observations),
+    });
+    for (const variant of available) remaining.delete(variant.key);
+  }
+  return [...grouped, ...remaining.values()];
+}
+
 function forecastDayRange(start, end) {
   if (start === end) return `${end} ${end === 1 ? 'day' : 'days'}`;
   return `${start}–${end} days`;
@@ -400,7 +445,7 @@ comingUpClose.addEventListener('click', () => {
 function renderComingUp() {
   const now = new Date();
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / millisecondsPerDay;
-  const forecasts = purchaseForecasts(productGroups(purchases), today);
+  const forecasts = purchaseForecasts(linkedPurchaseGroups(productGroups(purchases), historyLinks), today);
   const list = document.querySelector('#coming-up-items');
   const empty = document.querySelector('#coming-up-empty');
   list.replaceChildren();
@@ -439,18 +484,25 @@ function renderComingUp() {
 }
 
 async function loadInsights() {
+  const version = ++insightsLoadVersion;
+  const tracker = activeTracker.id;
   try {
-    [purchases] = await Promise.all([request('/api/insights'), loadCategories()]);
+    const [loaded, links] = await Promise.all([
+      request('/api/insights'), request('/api/insights/history-links'), loadCategories(),
+    ]);
+    if (version !== insightsLoadVersion || tracker !== activeTracker?.id) return;
+    purchases = loaded;
+    historyLinks = links;
     const selected = purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value));
     const dated = selected.filter(purchaseDate).length;
     const categorized = itemRows(selected);
     const totals = selected.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0);
     document.querySelector('#insights-coverage').textContent = `${dated} dated of ${selected.length} confirmed receipts`;
     document.querySelector('#insight-metrics').replaceChildren(
-      metric('Purchase total', money(totals), `${selected.length} confirmed receipts`),
-      metric('Items', String(categorized.length), 'Across selected receipts'),
-      metric('Categories', String(new Set(categorized.map(item => item.category || 'Uncategorized')).size), 'With purchases'),
-      metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size), 'Based on saved store names'),
+      metric('Purchase total', money(totals)),
+      metric('Items', String(categorized.length)),
+      metric('Receipt count', String(selected.length)),
+      metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size)),
     );
     renderInsightCategories();
     renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
@@ -459,6 +511,7 @@ async function loadInsights() {
     renderComingUp();
     scheduleMergeSuggestions();
   } catch (error) {
+    if (version !== insightsLoadVersion || tracker !== activeTracker?.id) return;
     document.querySelector('#insight-metrics').textContent = error.message;
     if (!document.querySelector('#coming-up-items').childElementCount) {
       document.querySelector('#coming-up-empty').textContent = 'Could not load purchase history.';
@@ -468,35 +521,310 @@ async function loadInsights() {
 
 function drawPriceChart(target, observations) {
   target.replaceChildren();
-  const dated = observations.filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.purchased_at || '')).sort((a, b) => a.purchased_at.localeCompare(b.purchased_at));
-  if (dated.length < 2) { target.append(emptyState('More purchases needed.', 'Two dated purchases are needed for a price trend.')); return; }
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 600 180'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `Unit price trend from ${dated[0].purchased_at} to ${dated.at(-1).purchased_at}`); svg.classList.add('price-svg');
-  const values = dated.map(item => item.unit_cents); const minimum = Math.min(...values); const maximum = Math.max(...values); const spread = Math.max(maximum - minimum, 1);
-  const times = dated.map(item => new Date(`${item.purchased_at}T12:00:00`).getTime());
-  const timeSpan = times.at(-1) - times[0];
-  const coordinates = dated.map((item, index) => ({x: 28 + (timeSpan ? (times[index] - times[0]) / timeSpan : index / (dated.length - 1)) * 544, y: 132 - (item.unit_cents - minimum) * 95 / spread}));
-  const baseline = document.createElementNS(ns, 'line'); baseline.setAttribute('x1', '28'); baseline.setAttribute('x2', '572'); baseline.setAttribute('y1', '132'); baseline.setAttribute('y2', '132'); baseline.setAttribute('class', 'chart-axis'); svg.append(baseline);
-  const line = document.createElementNS(ns, 'polyline'); line.setAttribute('points', coordinates.map(point => `${point.x},${point.y}`).join(' ')); line.setAttribute('class', 'chart-line'); svg.append(line);
-  for (const point of coordinates) { const circle = document.createElementNS(ns, 'circle'); circle.setAttribute('cx', point.x); circle.setAttribute('cy', point.y); circle.setAttribute('r', '4'); circle.setAttribute('class', 'chart-dot'); svg.append(circle); }
-  target.append(svg);
-  const labels = document.createElement('div'); labels.className = 'chart-labels'; labels.append(label(`${dated[0].purchased_at} · ${money(values[0])}`)); labels.append(label(`${dated.at(-1).purchased_at} · ${money(values.at(-1))}`)); target.append(labels);
+  const dated = observations.map(item => ({...item, time: Date.parse(item.purchased_at)}))
+    .filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.purchased_at || '')
+      && Number.isFinite(item.time)
+      && new Date(item.time).toISOString().slice(0, 10) === item.purchased_at)
+    .sort((a, b) => a.time - b.time);
+  if (!dated.length) {
+    target.append(emptyState('No dated unit prices.', 'Purchases need a date and a valid quantity to appear here.'));
+    return;
+  }
+
+  const top = 16;
+  const bottom = 126;
+  const first = dated[0];
+  const last = dated.at(-1);
+  const values = dated.map(item => item.unit_cents);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const step = Math.max(1, Math.ceil((high - low) / 3));
+  const minimum = low === high ? Math.max(0, Math.floor(low) - 1) : Math.floor(low);
+  const maximum = Math.max(minimum + step * 3, high);
+  const width = Math.max(270, target.clientWidth || 600);
+  const left = Math.max(60, money(maximum).length * 9 + 10);
+  const right = width - 10;
+  const x = time => first.time === last.time ? (left + right) / 2
+    : left + (time - first.time) / (last.time - first.time) * (right - left);
+  const y = price => bottom - (price - minimum) / (maximum - minimum) * (bottom - top);
+  const node = (tag, attributes, text) => {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+  const svg = node('svg', {
+    viewBox: `0 0 ${width} 158`, role: 'img', class: 'price-svg',
+    'aria-label': `Unit price by store from ${first.purchased_at} to ${last.purchased_at}`,
+  });
+  for (let i = 0; i <= 3; i++) {
+    const price = minimum + (maximum - minimum) * i / 3;
+    const tick = y(price);
+    svg.append(
+      node('line', {x1: left, x2: right, y1: tick, y2: tick, class: 'chart-axis'}),
+      node('text', {x: left - 8, y: tick + 5, 'text-anchor': 'end'}, money(price)),
+    );
+  }
+  for (const item of first.time === last.time ? [first] : [first, last]) {
+    svg.append(node('text', {x: x(item.time), y: 149,
+      'text-anchor': first.time === last.time ? 'middle' : item === first ? 'start' : 'end',
+    }, item.purchased_at));
+  }
+  const stores = new Map();
+  for (const item of dated) {
+    const name = item.merchant || 'Unknown store';
+    if (!stores.has(name)) stores.set(name, []);
+    stores.get(name).push(item);
+  }
+  const legend = document.createElement('ul');
+  legend.className = 'price-legend';
+  let index = 0;
+  for (const [store, items] of [...stores].sort(([a], [b]) => a.localeCompare(b))) {
+    const color = (143 + index * 137.508) % 360;
+    const dash = ['none', '9 4', '3 4', '11 4 3 4'][index % 4];
+    const series = node('g', {class: 'price-series', style: `--series-hue: ${color}`});
+    if (items.length > 1) {
+      series.append(node('polyline', {
+        points: items.map(item => `${x(item.time)},${y(item.unit_cents)}`).join(' '),
+        'stroke-dasharray': dash,
+      }));
+    }
+    for (const item of items) {
+      const point = node('circle', {cx: x(item.time), cy: y(item.unit_cents), r: 4});
+      point.append(node('title', {}, `${store} · ${item.purchased_at} · ${money(item.unit_cents)}`));
+      series.append(point);
+    }
+    svg.append(series);
+    const entry = document.createElement('li');
+    const swatch = node('svg', {viewBox: '0 0 24 10', class: 'price-series', 'aria-hidden': 'true',
+      style: `--series-hue: ${color}`});
+    swatch.append(node('polyline', {points: '0,5 24,5', 'stroke-dasharray': dash}));
+    entry.append(swatch, document.createTextNode(store));
+    legend.append(entry);
+    index++;
+  }
+  target.append(svg, legend);
 }
+
+function membersFor(key) {
+  return Object.values(historyLinks).find(members => members.some(member => historyKey(member) === key));
+}
+
+function renderHistoryLinkSuggestions() {
+  const container = document.querySelector('#history-link-suggestions');
+  container.replaceChildren();
+  const query = document.querySelector('#product-search').value.trim().toLowerCase();
+  const others = new Map();
+  for (const variant of manualMergeGroups()) {
+    const name = variant.name.toLowerCase();
+    if (!name.includes(query)) continue;
+    if (!others.has(name)) others.set(name, []);
+    others.get(name).push(variant);
+  }
+  for (const matches of others.values()) {
+    const [source, ...rest] = matches;
+    const members = membersFor(source.key);
+    const target = rest.find(variant => !members?.some(member => historyKey(member) === variant.key));
+    if (!target) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'plain-link';
+    button.textContent = `Link purchase history for ${source.name}`;
+    button.addEventListener('click', () => openHistoryLinks(source, button, target.key));
+    container.append(button);
+  }
+}
+
+const historyDialog = document.querySelector('#history-links');
+const historyLinkForm = historyDialog.querySelector('form');
+const historySearch = document.querySelector('#history-link-search');
+const historySource = document.querySelector('#history-link-source');
+const historyOpen = document.querySelector('#open-history-links');
+const historyTarget = document.querySelector('#history-link-target');
+const historyPreview = document.querySelector('#history-link-preview');
+const historySave = document.querySelector('#save-history-link');
+const historyRemove = document.querySelector('#remove-history-link');
+const historyRemoveTarget = document.querySelector('#history-unlink-target');
+const historyStatus = document.querySelector('#history-link-status');
+const priceVariant = document.querySelector('#history-variant');
+const historyEdit = document.querySelector('#edit-history-links');
+let historyEditor;
+let activeProduct;
+
+function variantLabel(variant) {
+  return `${variant.name} · ${unitDescription(variant.unit)}`;
+}
+
+function historyMemberLabel(member) {
+  const {variants} = historyEditor;
+  const variant = variants.get(historyKey(member)) || {name: member[0], unit: member[1]};
+  return variantLabel(variant);
+}
+
+function linkPreview(target) {
+  const {source} = historyEditor;
+  return [
+    ...(membersFor(source.key) || [historyIdentity(source)]),
+    ...(membersFor(target.key) || [historyIdentity(target)]),
+  ];
+}
+
+function updateHistoryLinkPreview() {
+  const target = historyEditor.variants.get(historyTarget.value);
+  historySave.disabled = !target;
+  historyPreview.textContent = target
+    ? `Link ${linkPreview(target).map(historyMemberLabel).join(', ')}. Their purchases will count together for predictions. Price histories stay separate for each variant.`
+    : 'Linked variants count together for predictions. Each variant keeps its own price history.';
+}
+
+function filterHistoryVariants(preferred = historyTarget.value) {
+  const {source, variants} = historyEditor;
+  const members = membersFor(source.key);
+  const query = historySearch.value.trim().toLowerCase();
+  const choices = [...variants.values()].filter(variant => variant.key !== source.key
+    && !members?.some(member => historyKey(member) === variant.key)
+    && variantLabel(variant).toLowerCase().includes(query));
+  const placeholder = new Option(choices.length ? 'Choose a variant' : 'No matching variants', '');
+  historyTarget.replaceChildren(placeholder, ...choices.map(variant => new Option(variantLabel(variant), variant.key)));
+  if (choices.some(variant => variant.key === preferred)) historyTarget.value = preferred;
+  updateHistoryLinkPreview();
+}
+
+function setHistorySource(source, preferred) {
+  historyEditor.source = source;
+  const members = membersFor(source.key) || [];
+  document.querySelector('#history-link-members').hidden = !members.length;
+  historyRemoveTarget.replaceChildren(...members.map(member => new Option(historyMemberLabel(member), historyKey(member))));
+  historyRemoveTarget.value = source.key;
+  historyStatus.textContent = '';
+  historySearch.value = '';
+  filterHistoryVariants(preferred);
+}
+
+function openHistoryLinks(source, trigger, preferred = '') {
+  const choices = manualMergeGroups();
+  const variants = new Map(choices.map(variant => [variant.key, variant]));
+  const selected = source || choices[0];
+  if (!selected) return;
+  historyEditor = {source: selected, trigger, variants, tracker: activeTracker.id, saving: false};
+  document.querySelector('#history-link-source-field').hidden = !!source;
+  historySource.replaceChildren(...choices.map(variant => new Option(variantLabel(variant), variant.key)));
+  historySource.value = selected.key;
+  setHistorySource(selected, preferred);
+  historyDialog.showModal();
+  (source ? historySearch : historySource).focus();
+}
+
+async function changeHistoryLink(action) {
+  const editor = historyEditor;
+  const {source, variants, tracker} = editor;
+  if (editor.saving) return;
+  const link = action === 'link';
+  const target = variants.get(historyTarget.value);
+  const current = membersFor(source.key);
+  const selected = link ? target && historyIdentity(target)
+    : current?.find(member => historyKey(member) === historyRemoveTarget.value);
+  if (!selected) return;
+  editor.saving = true;
+  for (const element of historyLinkForm.elements) element.disabled = true;
+  historyStatus.textContent = link ? 'Linking purchase history…' : 'Unlinking variant…';
+  try {
+    const links = await request('/api/insights/history-links', {
+      method: 'POST',
+      body: JSON.stringify({
+        action, source: historyIdentity(source), target: selected,
+        members: link ? linkPreview(target) : current,
+      }),
+    });
+    if (tracker !== activeTracker?.id) return;
+    historyLinks = links;
+    renderProductList();
+    renderComingUp();
+    if (activeProduct && !document.querySelector('#product-view').hidden) {
+      const {key, allTime} = activeProduct;
+      openProduct(key, true, allTime);
+    }
+    historyDialog.close();
+  } catch (error) {
+    historyStatus.textContent = error.message;
+  } finally {
+    editor.saving = false;
+    for (const element of historyLinkForm.elements) element.disabled = false;
+    updateHistoryLinkPreview();
+  }
+}
+
+historySearch.addEventListener('input', () => filterHistoryVariants());
+historySearch.addEventListener('keydown', event => {
+  if (event.key === 'Enter') event.preventDefault();
+});
+historyTarget.addEventListener('change', updateHistoryLinkPreview);
+historySource.addEventListener('change', () => setHistorySource(historyEditor.variants.get(historySource.value), ''));
+historyOpen.addEventListener('click', () => openHistoryLinks(null, historyOpen, ''));
+
+historyLinkForm.addEventListener('submit', event => {
+  event.preventDefault();
+  changeHistoryLink('link');
+});
+historyRemove.addEventListener('click', () => changeHistoryLink('unlink'));
+document.querySelector('#close-history-links').addEventListener('click', () => historyDialog.close());
+historyDialog.addEventListener('cancel', event => {
+  if (historyEditor?.saving) event.preventDefault();
+});
+historyDialog.addEventListener('close', () => {
+  if (historyEditor?.trigger.isConnected) historyEditor.trigger.focus({preventScroll: true});
+  else document.querySelector('#product-search').focus({preventScroll: true});
+});
+historyEdit.addEventListener('click', () => {
+  if (activeProduct) openHistoryLinks(activeProduct.source, historyEdit);
+});
+priceVariant.addEventListener('change', () => {
+  if (activeProduct) {
+    renderProductPrices(activeProduct.variants.find(variant => variant.key === priceVariant.value));
+  }
+});
 
 function openProduct(key, fromHistory = false, allTime = false) {
   const period = allTime ? 'all' : document.querySelector('#insights-period').value;
   const selected = purchases.filter(purchase => inPeriod(purchase, period));
-  const group = productGroups(selected).find(product => product.key === key);
-  if (!group) { if (fromHistory) showView('insights', null, true); return; }
-  document.querySelector('#product-title').textContent = group.name;
+  const products = new Map(productGroups(selected).map(variant => [variant.key, variant]));
+  const source = productGroups(purchases).find(variant => variant.key === key);
+  const members = membersFor(key);
+  const variants = members
+    ? members.map(member => products.get(historyKey(member))).filter(Boolean)
+    : [products.get(key)].filter(Boolean);
+  if (!variants.length || !source) { if (fromHistory) showView('insights', null, true); return; }
+  const defaultVariant = variants.reduce((latest, variant) =>
+    newestPurchase(variant).purchased_at > newestPurchase(latest).purchased_at ? variant : latest
+  );
+  activeProduct = {key, allTime, source, variants};
+  const primary = members && manualMergeGroups().find(variant => variant.key === historyKey(members[0]));
+  document.querySelector('#product-title').textContent = primary?.name || source.name;
+  document.querySelector('#history-variant-field').hidden = variants.length < 2;
+  priceVariant.replaceChildren(...variants.map(variant => new Option(variantLabel(variant), variant.key)));
+  priceVariant.value = defaultVariant.key;
+  historyEdit.textContent = members ? 'Manage linked variants' : 'Link purchase history';
+  showView('product', key, fromHistory, allTime);
+  renderProductPrices(defaultVariant);
+  renderProductPurchases(variants, !!members);
+}
+
+function newestPurchase(variant) {
+  return variant.observations.reduce((latest, item) =>
+    item.purchased_at > latest.purchased_at ? item : latest
+  );
+}
+
+function renderProductPrices(group) {
   document.querySelector('#product-unit').textContent = unitDescription(group.unit);
-  const observations = group.observations;
+  const observations = group.observations.filter(item => Number.isFinite(item.unit_cents));
   const prices = observations.map(item => item.unit_cents);
-  const latest = [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at))[0];
+  const latest = observations.length ? newestPurchase({observations}) : null;
+  const count = observations.length;
   document.querySelector('#product-metrics').replaceChildren(
-    metric('Latest unit price', money(latest.unit_cents), latest.purchased_at || 'Undated purchase'),
-    metric('Lowest observed', money(Math.min(...prices)), `${observations.length} purchase${observations.length === 1 ? '' : 's'}`),
-    metric('Stores', String(new Set(observations.map(item => item.merchant).filter(Boolean)).size), 'Same saved item and unit'),
+    metric('Latest unit price', money(latest?.unit_cents), latest && (latest.purchased_at || 'Undated purchase')),
+    metric('Lowest observed', money(count ? Math.min(...prices) : null), `${count} comparable purchase${count === 1 ? '' : 's'}`),
+    metric('Stores', String(new Set(group.observations.map(item => item.merchant).filter(Boolean)).size), 'Same saved item and unit'),
   );
   drawPriceChart(document.querySelector('#price-chart'), observations);
   const stores = new Map();
@@ -507,6 +835,10 @@ function openProduct(key, fromHistory = false, allTime = false) {
   }
   const storeTarget = document.querySelector('#product-stores');
   storeTarget.replaceChildren();
+  if (!stores.size) {
+    storeTarget.append(emptyState('No unit prices.', 'Add a valid purchase quantity to compare prices.'));
+    return;
+  }
   for (const [merchant, items] of [...stores].sort(([left], [right]) => left.localeCompare(right))) {
     const values = items.map(item => item.unit_cents);
     const recent = items.map(item => item.purchased_at).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort().at(-1);
@@ -527,10 +859,36 @@ function openProduct(key, fromHistory = false, allTime = false) {
   caveat.className = 'fine-print';
   caveat.textContent = `Observed prices ${unitDescription(group.unit)}. Varieties, package sizes, and promotions can affect prices.`;
   storeTarget.append(caveat);
-  const history = document.querySelector('#product-purchases'); history.replaceChildren();
-  document.querySelector('#product-purchase-count').textContent = `${observations.length} entries`;
-  [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).forEach(item => { const row = document.createElement('button'); row.className = 'product-row'; row.type = 'button'; const text = document.createElement('div'); const store = document.createElement('strong'); store.textContent = item.merchant || 'Unknown store'; text.append(store); const date = document.createElement('small'); date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`; text.append(date); row.append(text); row.append(label(`${money(item.unit_cents)} ${unitDescription(group.unit)}`, 'product-range')); row.addEventListener('click', () => openReceipt(item.receipt_id)); history.append(row); });
-  showView('product', key, fromHistory, allTime);
+}
+
+function renderProductPurchases(variants, linked) {
+  const history = document.querySelector('#product-purchases');
+  history.replaceChildren();
+  const rows = variants.flatMap(variant => variant.observations.map(item => ({variant, item})));
+  rows.sort((a, b) => (b.item.purchased_at || '').localeCompare(a.item.purchased_at || ''));
+  document.querySelector('#product-purchase-count').textContent = `${rows.length} entries`;
+  for (const {variant, item} of rows) {
+    const row = document.createElement('button');
+    row.className = 'product-row';
+    row.type = 'button';
+    const details = document.createElement('div');
+    const store = document.createElement('strong');
+    store.textContent = item.merchant || 'Unknown store';
+    const date = document.createElement('small');
+    date.textContent = `${item.purchased_at || 'Undated'} · ${item.quantity} ${item.unit}`;
+    details.append(store);
+    if (linked) {
+      const name = document.createElement('small');
+      name.textContent = variantLabel(variant);
+      details.append(name);
+    }
+    details.append(date);
+    const price = item.unit_cents == null ? `${money(item.price_cents)} line total`
+      : `${money(item.unit_cents)} ${unitDescription(variant.unit)}`;
+    row.append(details, label(price, 'product-range'));
+    row.addEventListener('click', () => openReceipt(item.receipt_id, false, item.id));
+    history.append(row);
+  }
 }
 
 document.querySelector('#insights-period').addEventListener('change', loadInsights);

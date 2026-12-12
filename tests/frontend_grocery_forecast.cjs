@@ -48,6 +48,25 @@ const wide = group('Yogurt', ['2026-09-22', '2026-10-06', '2026-10-28', '2026-11
 assert.equal(forecasts([wide], day('2026-12-12')).length, 0);
 assert.equal(forecasts([wide], day('2026-12-13'))[0].latest, 14);
 
+const linkedGroups = vm.runInNewContext(
+  'const millisecondsPerDay = 86_400_000;\n' + forecastSource + '\nlinkedPurchaseGroups'
+);
+const eachZucchini = {
+  ...group('Zucchini', ['2026-11-05', '2026-11-12', '2026-11-19']),
+  key: 'zucchini|each',
+};
+const weightedZucchini = {
+  ...group('Green squash', ['2026-11-19', '2026-11-26']),
+  key: 'green squash|lb', unit: 'lb',
+};
+const variants = [eachZucchini, weightedZucchini];
+assert.equal(forecasts(linkedGroups(variants, {}), day('2026-12-02')).length, 0);
+const linked = linkedGroups(variants, {example: [['zucchini', 'each'], ['green squash', 'lb']]});
+const [zucchini] = forecasts(linked, day('2026-12-02'));
+assert.equal(linked.length, 1);
+assert.equal(zucchini.key, 'zucchini|each');
+assert.equal(zucchini.lower, 7);
+
 const modules = ['app.js', 'merge-review.js', 'receipt-review.js', 'receipt-list.js'].map(read);
 const extract = (start, end) => {
   const owner = modules.find(module => module.includes(start));
