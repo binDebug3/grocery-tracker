@@ -2685,3 +2685,11 @@ dialog p {
 #review-view .review-layout:has(#receipt-photos[hidden]) {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.price-tabs { display:flex; gap:16px; margin-bottom:20px; }
+.price-tabs .active { border-bottom:3px solid #648f48; }
+.price-change-table { width:100%; border-collapse:collapse; text-align:left; }
+.price-change-table td,.price-change-table th { padding:16px 8px; border-bottom:1px solid #88998055; }
+.price-change-table small { display:block; margin-top:6px; }
+.price-change-table .plain-link { text-align:left; }
+@media(max-width:700px) { .price-change-table { font-size:12px; } .price-change-table td,.price-change-table th { padding:10px 4px; } }

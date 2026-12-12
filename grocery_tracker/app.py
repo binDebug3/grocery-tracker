@@ -530,7 +530,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         """
         path = urlsplit(self.path).path
         route = self.receipt_route(path)
-        if path not in {"/api/insights/items", "/api/rules"} and route is None:
+        if path not in {"/api/insights/items", "/api/insights/price-details", "/api/rules"} and route is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         receipt_id, action = route or ("", "")
@@ -551,6 +551,41 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         if changed
                         else {"error": "Rule is unavailable"},
                     )
+                    return
+                if path == "/api/insights/price-details":
+                    item_id = str(payload.get("item_id", ""))
+                    available = connection.execute(
+                        "SELECT items.id FROM items JOIN receipts ON "
+                        "receipts.id = items.receipt_id WHERE items.id = ? "
+                        "AND receipts.tracker_id = ? AND receipts.deleted_at IS NULL",
+                        (item_id, tracker_id),
+                    ).fetchone()
+                    if available is None:
+                        self.send_json(HTTPStatus.NOT_FOUND, {"error": "Item unavailable"})
+                        return
+                    details = payload.get("details", {})
+                    if not isinstance(details, dict):
+                        raise ValueError("Details must be an object")
+                    allowed = {"variant", "quantity", "unit", "county", "confirmed"}
+                    if set(details) - allowed or any(
+                        not isinstance(value, (str, bool)) or len(str(value)) > 300
+                        for value in details.values()
+                    ):
+                        raise ValueError("Invalid comparison details")
+                    if details.get("confirmed") is True:
+                        quantity = float(str(details.get("quantity", "0")))
+                        if not 0 < quantity < 1_000_000:
+                            raise ValueError("Quantity must be positive and finite")
+                        if not all(str(details.get(key, "")).strip()
+                                   for key in ("variant", "unit", "county")):
+                            raise ValueError("Variant, unit and county are required")
+                    with connection:
+                        connection.execute(
+                            "INSERT INTO price_details VALUES (?, ?) ON CONFLICT(item_id) "
+                            "DO UPDATE SET details = excluded.details",
+                            (item_id, json.dumps(details)),
+                        )
+                    self.send_json(HTTPStatus.OK, {"status": "saved"})
                     return
                 if path == "/api/insights/items":
                     store.update_insight_items(connection, tracker_id, payload)

@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:
@@ -87,6 +87,10 @@ def initialize_schema(
             total_cents INTEGER,
             receipt_image TEXT NOT NULL,
             groceries_image TEXT
+        );
+        CREATE TABLE IF NOT EXISTS price_details (
+            item_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+            details TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS items (
             id TEXT PRIMARY KEY,

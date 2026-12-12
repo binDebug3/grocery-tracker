@@ -511,7 +511,7 @@ def list_insight_purchases(
     """
     selected = json.dumps(receipt_ids) if receipt_ids is not None else None
     purchases = connection.execute(
-        "SELECT id, merchant, purchased_at, city, state, total_cents "
+        "SELECT id, merchant, purchased_at, street, city, state, zip_code, total_cents "
         "FROM receipts WHERE status = 'confirmed' AND deleted_at IS NULL "
         "AND tracker_id = ? AND (? IS NULL OR id IN (SELECT value FROM json_each(?))) "
         "ORDER BY purchased_at DESC, id DESC",
@@ -530,10 +530,49 @@ def list_insight_purchases(
             )
         ]
         for item in row["items"]:
+            saved = connection.execute(
+                "SELECT details FROM price_details WHERE item_id = ?", (item["id"],)
+            ).fetchone()
+            item["price_details"] = json.loads(saved[0]) if saved else {}
             item["comparison_quantity"], item["comparison_unit"] = comparison_amount(
                 item["quantity"], item["unit"]
             )
         result.append(row)
+    profiles: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    counties: dict[tuple[str, ...], str] = {}
+    for receipt in result:
+        branch = tuple(str(receipt[key]).strip().lower() for key in
+                       ("merchant", "street", "city", "state"))
+        for item in receipt["items"]:
+            details = item["price_details"]
+            if details.get("county") and receipt["street"]:
+                counties[branch] = str(details["county"])
+            if details.get("confirmed") and item["item_code"]:
+                identity = (str(receipt["merchant"]).strip().lower(),
+                            str(item["item_code"]), str(item["raw_name"]),
+                            str(item["comparison_unit"]))
+                if details.get("unit") == item["comparison_unit"] and float(
+                    details.get("quantity", 0)
+                ) == item["comparison_quantity"]:
+                    profiles[identity] = details
+    for receipt in result:
+        branch = tuple(str(receipt[key]).strip().lower() for key in
+                       ("merchant", "street", "city", "state"))
+        for item in receipt["items"]:
+            if item["price_details"]:
+                continue
+            identity = (str(receipt["merchant"]).strip().lower(),
+                        str(item["item_code"]), str(item["raw_name"]),
+                        str(item["comparison_unit"]))
+            profile = profiles.get(identity)
+            if profile and item["comparison_quantity"]:
+                item["price_details"] = {
+                    "variant": profile["variant"],
+                    "quantity": str(item["comparison_quantity"]),
+                    "unit": item["comparison_unit"],
+                    "county": counties.get(branch, ""),
+                    "confirmed": True,
+                }
     return result
 
 

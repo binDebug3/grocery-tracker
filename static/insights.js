@@ -1,3 +1,4 @@
+import {openPriceComparison, updatePriceChanges} from './price-changes.js';
 import {
   categories, emptyState, inPeriod, itemRows, label, loadCategories, metric, money, periodBounds, purchaseDate,
   renderBars, request, showView, totalsBy,
@@ -452,6 +453,7 @@ async function loadInsights() {
       metric('Categories', String(new Set(categorized.map(item => item.category || 'Uncategorized')).size), 'With purchases'),
       metric('Stores visited', String(new Set(selected.map(purchase => purchase.merchant).filter(Boolean)).size), 'Based on saved store names'),
     );
+    updatePriceChanges(purchases);
     renderInsightCategories();
     renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
     renderSpendingChart();
@@ -490,6 +492,16 @@ function openProduct(key, fromHistory = false, allTime = false) {
   if (!group) { if (fromHistory) showView('insights', null, true); return; }
   document.querySelector('#product-title').textContent = group.name;
   document.querySelector('#product-unit').textContent = unitDescription(group.unit);
+  let comparisonLink = document.querySelector('#open-price-comparison');
+  if (!comparisonLink) {
+    comparisonLink = document.createElement('button');
+    comparisonLink.id = 'open-price-comparison';
+    comparisonLink.className = 'plain-link';
+    comparisonLink.textContent = 'Expected prices by branch →';
+    document.querySelector('#product-view .review-heading').append(comparisonLink);
+  }
+  comparisonLink.onclick = () => { showView('insights'); openPriceComparison(group.name); };
+
   const observations = group.observations;
   const prices = observations.map(item => item.unit_cents);
   const latest = [...observations].sort((a, b) => b.purchased_at.localeCompare(a.purchased_at))[0];
