@@ -96,7 +96,7 @@ SPLIT_SUMMARY = re.compile(
 
 
 # Bump when parser output changes so stored initial results remain identifiable.
-PARSER_VERSION = "5"
+PARSER_VERSION = "6"
 
 
 def matched_weight(detail: re.Match[str], price_cents: int) -> tuple[str, str]:
@@ -240,6 +240,21 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     if tax_amounts:
         result["tax_cents"] = sum(tax_amounts)
     result.update(_positioned_summary(lines))
+    payment_total = None
+    if smiths:
+        payment_totals = {
+            _cents(match[1])
+            for text in texts
+            if (
+                match := re.fullmatch(
+                    r"REF\s*#\s*:\s*\S+\s+TOTAL:\s*(\d+[.,]\d{2})",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+        }
+        if len(payment_totals) == 1:
+            payment_total = payment_totals.pop()
     first_purchase = 0
     for index, (text, _) in enumerate(rows):
         amount = item_amount.search(text)
@@ -267,7 +282,17 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     pending_row = -1
     pending_weight: re.Match[str] | None = None
     discount_amount_row = -1
-    for row_index in range(first_purchase, len(rows)):
+    item_end = len(rows)
+    if payment_total is not None:
+        item_end = next(
+            (
+                index
+                for index in range(first_purchase, len(rows))
+                if re.match(r"TAX(?:[: ]|$)", rows[index][0], re.IGNORECASE)
+            ),
+            item_end,
+        )
+    for row_index in range(first_purchase, item_end):
         text, row_confidence = rows[row_index]
         if row_index == discount_amount_row:
             continue
@@ -403,7 +428,7 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
         pending_row = -1
         pending_weight = None
     if smiths:
-        _recover_smiths_items(rows, first_purchase, result["items"])
+        _recover_smiths_items(rows[:item_end], first_purchase, result["items"])
     missing = _unpriced_coded_items(
         [text for text, _ in rows] if smiths else texts, result["items"]
     )
@@ -419,10 +444,23 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
     result["items"] = sorted(
         [*missing, *result["items"]], key=lambda item: item["ocr_order"]
     )
-    split_summary = SPLIT_SUMMARY.search("\n".join(texts))
+    summary_text = "\n".join(texts)
+    split_summary = SPLIT_SUMMARY.search(summary_text)
+    if split_summary is None:
+        reversed_subtotal = re.sub(
+            r"^(\d+[.,]\d{2})\nSUBTOTAL$",
+            r"SUBTOTAL \1",
+            summary_text,
+            flags=re.MULTILINE | re.IGNORECASE,
+        )
+        split_summary = SPLIT_SUMMARY.search(reversed_subtotal)
     if split_summary:
         subtotal, tax, total = map(_cents, split_summary.groups())
         if subtotal + tax == total:
+            if [text for text, _ in rows] == texts and re.search(
+                r"\bWALMART\b", " ".join(texts[:8]), re.IGNORECASE
+            ):
+                _match_preceding_prices(result["items"], rows, subtotal, AMOUNT)
             baseline_total = sum(item["price_cents"] or 0 for item in result["items"])
             if baseline_total != subtotal:
                 items = _split_priced_items(lines, texts, source_indexes)
@@ -444,6 +482,8 @@ def parse_lines(lines: list[dict[str, Any]]) -> dict[str, Any]:
             result["total_cents"] = item_sum + tax
         elif len(viable) == 1:
             result["total_cents"] = viable.pop()
+    if payment_total is not None and result["total_cents"] is None:
+        result["total_cents"] = payment_total
     return result
 
 
@@ -651,7 +691,89 @@ def _parse_costco_rows(
                 "source_text": [rows[source][0] for source in sources],
             }
         )
+    subtotal = summary.get("subtotal_cents")
+    if subtotal is None and summary_started:
+        for index, (text, _) in enumerate(rows):
+            if index and text.upper() == "SUBTOTAL":
+                preceding_amount = COSTCO_AMOUNT.fullmatch(rows[index - 1][0])
+                tax = summary.get("tax_cents")
+                total = summary.get("total_cents")
+                if (
+                    preceding_amount
+                    and tax is not None
+                    and total == _cents(preceding_amount[1]) + tax
+                ):
+                    subtotal = summary["subtotal_cents"] = _cents(preceding_amount[1])
+                break
+    if subtotal is not None:
+        _match_preceding_prices(items, rows, subtotal, COSTCO_AMOUNT)
     return {"items": items, **summary}
+
+
+def _match_preceding_prices(
+    items: list[dict[str, Any]],
+    rows: list[tuple[str, float | None]],
+    subtotal: int,
+    amount_pattern: re.Pattern[str],
+) -> None:
+    """Apply a complete, subtotal-validated assignment of preceding prices.
+
+    Parameters
+    ----------
+    items : list[dict[str, Any]]
+        Parsed items with their grouped OCR row references.
+    rows : list[tuple[str, float | None]]
+        Grouped text and confidence for each OCR row.
+    subtotal : int
+        Printed subtotal validated against tax and total when necessary.
+    amount_pattern : re.Pattern[str]
+        Merchant-specific pattern for standalone amounts.
+    """
+    if sum(item["price_cents"] or 0 for item in items) == subtotal:
+        return
+    replacements = []
+    consumed: set[int] = set()
+    assigned_total = 0
+    for item in items:
+        sources = item["source_rows"]
+        if not item["item_code"] or not sources:
+            return
+        label = next(
+            (index for index in sources if item["item_code"] in rows[index][0]),
+            None,
+        )
+        if label is None:
+            return
+        inline = amount_pattern.search(rows[label][0])
+        if inline or item["unit"] != "each" or item["quantity"] != "1":
+            if item["price_cents"] is None or consumed.intersection(sources):
+                return
+            assigned_total += item["price_cents"]
+            consumed.update(sources)
+            continue
+        price_index = label - 1
+        while price_index >= 0 and re.fullmatch(r"[A-Z]", rows[price_index][0]):
+            price_index -= 1
+        if price_index < 0 or consumed.intersection((price_index, label)):
+            return
+        amount = amount_pattern.fullmatch(rows[price_index][0])
+        if amount is None:
+            return
+        price = _cents(amount[1])
+        replacements.append((item, price_index, label, price))
+        assigned_total += price
+        consumed.update((price_index, label))
+    if assigned_total != subtotal:
+        return
+    for item, price_index, label, price in replacements:
+        sources = [price_index, label]
+        scores = [score for index in sources if (score := rows[index][1]) is not None]
+        item.update(
+            price_cents=price,
+            source_rows=sources,
+            source_text=[rows[index][0] for index in sources],
+            ocr_confidence=min(scores, default=None),
+        )
 
 
 def _printed_totals(texts: list[str]) -> set[int]:

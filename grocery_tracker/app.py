@@ -284,9 +284,17 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 tracker_id = self.tracker_access(connection, path, receipt_id)
                 if tracker_id is None:
                     return
+                if path == "/api/receipt-line-search":
+                    query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
+                    self.send_json(
+                        HTTPStatus.OK,
+                        store.search_receipt_lines(connection, tracker_id, query),
+                    )
+                    return
                 collections: dict[str, Callable[[sqlite3.Connection, str], Any]] = {
                     "/api/receipts": store.list_receipts,
                     "/api/insights": store.list_insight_purchases,
+                    "/api/insights/history-links": store.list_purchase_history_links,
                     "/api/rules": item_rules.list_rules,
                     "/api/learned-rules": item_rules.list_learned_rules,
                     "/api/categories": item_rules.list_categories,
@@ -385,6 +393,14 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         HTTPStatus.OK,
                         store.suggest_receipt_addresses(
                             connection, tracker_id, receipt_id, payload
+                        ),
+                    )
+                    return
+                if path == "/api/insights/history-links":
+                    self.send_json(
+                        HTTPStatus.OK,
+                        store.change_purchase_history_links(
+                            connection, tracker_id, payload
                         ),
                     )
                     return
@@ -589,7 +605,15 @@ class GroceryHandler(BaseHTTPRequestHandler):
                     return
                 if path == "/api/insights/items":
                     store.update_insight_items(connection, tracker_id, payload)
-                    self.send_json(HTTPStatus.OK, {"status": "updated"})
+                    self.send_json(
+                        HTTPStatus.OK,
+                        {
+                            "status": "updated",
+                            "history_links": store.list_purchase_history_links(
+                                connection, tracker_id
+                            ),
+                        },
+                    )
                     return
                 if action == "draft":
                     saved = store.save_review_draft(

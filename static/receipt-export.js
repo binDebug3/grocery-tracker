@@ -8,6 +8,8 @@ const submit = form.querySelector('#start-receipt-export');
 const status = form.querySelector('#receipt-export-status');
 let settings;
 let pending;
+let selectAfterClose = false;
+const selectButton = form.querySelector('#export-select-receipts');
 
 function updateDownload() {
   if (pending) return;
@@ -18,16 +20,18 @@ function updateDownload() {
     : `Download ${count} ${count === 1 ? 'comparison' : 'comparisons'} (${format})`;
 }
 
-export function openReceiptExport(trigger, {ids, confirmedCount, single = false, csv = false}) {
+export function openReceiptExport(trigger, {ids, confirmedCount, single = false, csv = false, selectReceipts}) {
   pending?.abort();
   pending = null;
-  settings = {trigger, ids, confirmedCount, single, csv, tracker: activeTracker.id};
+  selectAfterClose = false;
+  settings = {trigger, selectReceipts, ids, confirmedCount, single, csv, tracker: activeTracker.id};
   form.querySelector('#receipt-export-title').textContent = single
     ? 'Download comparison' : csv ? 'Export purchase CSV' : 'Export comparisons';
   photos.closest('label').hidden = csv;
   form.querySelector('#receipt-export-scope').hidden = single;
   form.querySelector('#export-selected-label').textContent = `Selected receipts (${ids.length})`;
   form.querySelector('#export-all-label').textContent = `All confirmed receipts (${confirmedCount})`;
+  selectButton.hidden = !selectReceipts || !!ids.length;
   scope[0].disabled = !ids.length;
   scope[1].disabled = photos.disabled = submit.disabled = false;
   scope.value = ids.length ? 'selected' : 'all';
@@ -38,12 +42,17 @@ export function openReceiptExport(trigger, {ids, confirmedCount, single = false,
   (single ? photos : scope.value === 'selected' ? scope[0] : scope[1]).focus();
 }
 
+selectButton.addEventListener('click', () => {
+  selectAfterClose = true;
+  dialog.close();
+});
 form.addEventListener('change', updateDownload);
 form.querySelector('[data-close-export]').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
   pending?.abort();
-  settings.trigger.focus({preventScroll: true});
+  if (selectAfterClose) settings.selectReceipts();
+  else settings.trigger.focus({preventScroll: true});
 });
 
 form.addEventListener('submit', async event => {
@@ -55,6 +64,7 @@ form.addEventListener('submit', async event => {
   const controller = new AbortController();
   pending = controller;
   submit.disabled = photos.disabled = scope[0].disabled = scope[1].disabled = true;
+  submit.textContent = 'Downloading…';
   status.textContent = 'Preparing download…';
   try {
     const endpoint = csv ? 'purchase-history' : 'receipt-comparisons';

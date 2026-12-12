@@ -104,6 +104,14 @@ def initialize_schema(
             unit TEXT NOT NULL,
             price_cents INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS purchase_history_links (
+            tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            group_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (tracker_id, name, unit)
+        );
         CREATE TABLE IF NOT EXISTS rules (
             id TEXT PRIMARY KEY,
             merchant TEXT NOT NULL,
