@@ -5,6 +5,52 @@ import {openReceiptExport} from './receipt-export.js';
 import {currentReceipt, openReceipt, receiptOpenVersion} from './receipt-review.js';
 
 let receipts = [];
+const receiptSearch = document.querySelector('#receipt-search');
+let lineMatches = new Set();
+let lineSearchPending = false;
+let lineSearchError = '';
+let receiptSearchVersion = 0;
+let receiptSearchTimer;
+
+function searchReceiptLines() {
+  const version = ++receiptSearchVersion;
+  clearTimeout(receiptSearchTimer);
+  const query = receiptSearch.value.trim();
+  const tracker = activeTracker?.id;
+  lineMatches = new Set();
+  lineSearchError = '';
+  lineSearchPending = !!(query && tracker);
+  renderReceipts();
+  if (!lineSearchPending) return;
+  const active = () => version === receiptSearchVersion && tracker === activeTracker?.id;
+  receiptSearchTimer = setTimeout(async () => {
+    try {
+      const matches = await request(`/api/receipt-line-search?q=${encodeURIComponent(query)}`);
+      if (active()) lineMatches = new Set(matches);
+    } catch (error) {
+      if (active()) lineSearchError = error.message;
+    } finally {
+      if (active()) {
+        lineSearchPending = false;
+        renderReceipts();
+      }
+    }
+  }, 180);
+}
+
+function focusReceiptSelection() {
+  let checkbox = document.querySelector('#receipt-list .receipt-export-pick input');
+  if (!checkbox) {
+    receiptSearch.value = '';
+    receiptPeriod.value = 'all';
+    for (const filter of receiptFilters) {
+      filter.setAttribute('aria-pressed', String(filter.dataset.receiptFilter === 'confirmed'));
+    }
+    searchReceiptLines();
+    checkbox = document.querySelector('#receipt-list .receipt-export-pick input');
+  }
+  (checkbox || exportButton).focus();
+}
 const selectedForExport = new Set();
 const exportButton = document.querySelector('#export-receipt-comparisons');
 const csvButton = document.querySelector('#export-purchase-history');
@@ -70,14 +116,16 @@ function receiptRow(receipt, compact = false) {
 
 function renderReceipts() {
   const list = document.querySelector('#receipt-list'); list.replaceChildren();
-  const query = document.querySelector('#receipt-search').value.trim().toLowerCase();
+  list.setAttribute('aria-busy', String(lineSearchPending));
+  const query = receiptSearch.value.trim().toLowerCase();
   const filter = document.querySelector(
     '#receipts-view [data-receipt-filter][aria-pressed="true"]',
   ).dataset.receiptFilter;
   const shown = receipts.filter(receipt => {
-    const matchesText = !query || [
+    const matchesText = !query || lineMatches.has(receipt.id) || [
       receipt.merchant, receipt.city, receipt.state,
       receipt.purchased_at, receipt.uploaded_at, receiptDate(receipt),
+      money(receipt.total_cents),
     ].some(value => String(value || '').toLowerCase().includes(query));
     const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && (filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed'));
     return matchesText && matchesStatus
@@ -101,11 +149,15 @@ function renderReceipts() {
   }
   function updateSelectedCount() {
     const selected = selectedForExport.size;
-    receiptCount.textContent = selected ? `${countText} · ${selected} selected` : countText;
+    const selection = selected ? ` · ${selected} selected` : '';
+    const status = lineSearchPending ? ' · Searching items…'
+      : lineSearchError ? ` · ${lineSearchError}` : '';
+    receiptCount.textContent = countText + selection + status;
   }
   updateSelectedCount();
   csvButton.disabled = exportButton.disabled = !exportable.length;
   if (!shown.length) {
+    if (lineSearchPending) return;
     if (filter === 'trash' && !total) {
       list.append(emptyState('Trash is empty.', 'Receipts you move to Trash appear here.'));
     } else if (activeCount || filter === 'trash') {
@@ -140,7 +192,11 @@ function renderReceipts() {
 
 async function loadReceipts() {
   try {
-    receipts = await request('/api/receipts'); renderReceipts();
+    const tracker = activeTracker.id;
+    const loaded = await request('/api/receipts');
+    if (tracker !== activeTracker?.id) return;
+    receipts = loaded;
+    searchReceiptLines();
   } catch (error) { document.querySelector('#receipt-list').textContent = error.message; }
 }
 
@@ -152,12 +208,13 @@ function readFile(file) {
 }
 
 
-document.querySelector('#receipt-search').addEventListener('input', renderReceipts);
+receiptSearch.addEventListener('input', searchReceiptLines);
 receiptPeriod.addEventListener('change', renderReceipts);
 receiptSort.addEventListener('change', renderReceipts);
 exportButton.addEventListener('click', () => openReceiptExport(exportButton, {
   ids: [...selectedForExport],
   confirmedCount: receipts.filter(canExport).length,
+  selectReceipts: focusReceiptSelection,
 }));
 csvButton.addEventListener('click', () => openReceiptExport(csvButton, {
   ids: [...selectedForExport],

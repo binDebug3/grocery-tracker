@@ -945,6 +945,12 @@ def test_tracker_invites_and_route_isolation(
     receipt_path = f"/api/receipts/{receipt}?tracker=legacy"
     draft_path = f"/api/receipts/{receipt}/draft?tracker=legacy"
     photo_path = "/images/receipt.jpg?tracker=legacy"
+    line_search = "/api/receipt-line-search?q=apple&tracker=legacy"
+    history_links = "/api/insights/history-links?tracker=legacy"
+    assert request("guest", "GET", line_search)[0] == 404
+    assert request("guest", "POST", history_links, {})[0] == 404
+    assert request("admin", "GET", line_search) == (200, b"[]")
+    assert request("admin", "GET", history_links) == (200, b"{}")
     assert request("", "GET", receipt_path)[0] == 401
     assert request("guest", "GET", receipt_path)[0] == 404
     assert request("guest", "GET", photo_path)[0] == 404
@@ -2276,4 +2282,94 @@ def test_duplicate_receipts_matches_pending_ocr_and_ignores_trash(
         assert (
             store.find_receipt_photo(connection, store.DEFAULT_TRACKER, "images/b.jpg")
             is None
+        )
+
+
+def test_linked_history_and_line_search(tmp_path: Path) -> None:
+    """Keep linked identities and receipt line matches scoped to the tracker.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Isolated temporary data directory.
+    """
+    with store.connect(tmp_path) as connection:
+        receipt_id = store.create_receipt(connection, None, None)
+        store.save_review(
+            connection,
+            receipt_id,
+            {
+                "merchant": "Market",
+                "items": [
+                    {
+                        "name": "Zucchini",
+                        "raw_name": "ZUC EACH",
+                        "item_code": "0478",
+                        "quantity": "1",
+                        "unit": "each",
+                        "price_cents": 249,
+                    },
+                    {
+                        "name": "Squash",
+                        "raw_name": "SQUASH LB",
+                        "quantity": "2",
+                        "unit": "lb",
+                        "price_cents": 462,
+                    },
+                ],
+            },
+        )
+        connection.execute("INSERT INTO trackers (id, name) VALUES ('other', 'Other')")
+        connection.commit()
+        each = ["zucchini", "each"]
+        weight = ["squash", "lb"]
+        payload = {
+            "action": "link",
+            "source": each,
+            "target": weight,
+            "members": [each, weight],
+        }
+        assert (
+            store.list_purchase_history_links(connection, store.DEFAULT_TRACKER) == {}
+        )
+        with pytest.raises(ValueError, match="unavailable"):
+            store.change_purchase_history_links(connection, "other", payload)
+        links = store.change_purchase_history_links(
+            connection, store.DEFAULT_TRACKER, payload
+        )
+        group_id = next(iter(links))
+        assert links[group_id] == [each, weight]
+        assert store.list_purchase_history_links(connection, "other") == {}
+        for query in ("Zucchini", "ZUC EACH", "0478", "$2.49", "2.49"):
+            assert store.search_receipt_lines(
+                connection, store.DEFAULT_TRACKER, query
+            ) == [receipt_id]
+            assert store.search_receipt_lines(connection, "other", query) == []
+
+        purchase = store.list_insight_purchases(connection)[0]
+        item = next(item for item in purchase["items"] if item["name"] == "Squash")
+        assert item["comparison_unit"] == "lb"
+        store.update_insight_items(
+            connection,
+            store.DEFAULT_TRACKER,
+            {"field": "name", "item_ids": [item["id"]], "value": "Zucchini"},
+        )
+
+    with store.connect(tmp_path) as connection:
+        weight = ["zucchini", "lb"]
+        assert store.list_purchase_history_links(connection, store.DEFAULT_TRACKER) == {
+            group_id: [each, weight]
+        }
+        assert (
+            store.change_purchase_history_links(
+                connection,
+                store.DEFAULT_TRACKER,
+                {
+                    "action": "unlink",
+                    "source": each,
+                    "target": weight,
+                    "members": [each, weight],
+                },
+            )
+            == {}
         )

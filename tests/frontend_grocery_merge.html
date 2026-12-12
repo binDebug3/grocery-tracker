@@ -16,6 +16,7 @@
   let confirmation = null;
   let mergeUpdate = null;
   let receiptChecks = 0;
+  let historyLinks = {};
   const purchases = [{
     id: 'purchase', merchant: 'Fixture Market', purchased_at: '2026-12-06', total_cents: 500,
     items: ['Apple', 'Apples'].map((name, index) => ({
@@ -67,6 +68,17 @@
     }
     if (endpoint === '/api/categories') return Response.json(['Fruit', 'Uncategorized']);
     if (endpoint === '/api/insights') return Response.json(purchases);
+    if (endpoint === '/api/insights/history-links') {
+      if (options?.method === 'POST') {
+        const {action, members} = JSON.parse(options.body);
+        historyLinks = action === 'link' ? {fixture: members} : {};
+      }
+      return Response.json(historyLinks);
+    }
+    if (endpoint === '/api/receipt-line-search') {
+      const query = new URL(path, location.origin).searchParams.get('q');
+      return Response.json(query === '0478' ? [receipt.id] : []);
+    }
     if (endpoint === '/api/archived-categories') return Response.json([]);
     throw new Error(`Unexpected fixture request: ${path}`);
   };
@@ -268,7 +280,102 @@
       confirmation.items[0].price_cents === 699 && confirmation.items[1]?.kind === 'discount' &&
       confirmation.items[1].price_cents === -449 && !element('#home-view').hidden,
       'Receipt did not confirm with the restored draft');
-    result.textContent = 'PASS: merge actions, upload layout, receipt AI retry, cents entry, photo preview, address suggestions, discounts, and draft confirmation';
+    const homeAmount = element('.home-spending strong');
+    if (frame.width === '390' && getComputedStyle(homeAmount).alignSelf !== 'flex-end') {
+      throw new Error('Mobile spending amount is not right-aligned');
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const item = (id, unit, price) => ({
+      id, name: 'Zucchini', raw_name: 'ZUC', item_code: '0478',
+      category: 'Fruit', quantity: '1', unit,
+      price_cents: price, comparison_quantity: 1, comparison_unit: unit,
+    });
+    const firstLine = item('zucchini-first', 'each', 199);
+    const targetLine = item('zucchini-target', 'each', 249);
+    const weightLine = item('zucchini-weight', 'lb', 379);
+    const squash = {...item('squash', 'lb', 200), name: 'Yellow squash'};
+    receipt.items = [firstLine, targetLine, ...Array.from({length: 10}, (_, index) =>
+      ({...item(`extra-${index}`, 'each', 100), name: `Extra ${index}`})
+    )];
+    purchases.push(
+      {id: receipt.id, merchant: 'Fixture Market', purchased_at: today,
+        total_cents: 448, items: [firstLine, targetLine]},
+      {id: 'second-store', merchant: 'Other Market', purchased_at: today,
+        total_cents: 628, items: [item('second-each', 'each', 249), weightLine, squash]},
+    );
+    element('[data-view="receipts"]').click();
+    await waitFor(() => !element('#export-receipt-comparisons').disabled, 'Receipt did not become exportable');
+    const search = element('#receipt-search');
+    search.value = '0478';
+    search.dispatchEvent(new Event('input', {bubbles: true}));
+    await waitFor(() => element('#receipt-list .receipt-row'), 'Searching an item code did not find the receipt');
+    element('#export-receipt-comparisons').click();
+    const selectReceipts = element('#export-select-receipts');
+    if (selectReceipts.hidden) throw new Error('Empty export scope has no Select action');
+    selectReceipts.click();
+    await waitFor(() => frame.contentDocument.activeElement.matches('.receipt-export-pick input'),
+      'Select did not focus the receipt checkbox');
+    frame.contentDocument.activeElement.click();
+    element('#export-receipt-comparisons').click();
+    if (!selectReceipts.hidden || !element('input[name="scope"][value="selected"]').checked) {
+      throw new Error('Export dialog did not retain the receipt selection');
+    }
+    element('[data-close-export]').click();
+
+    element('[data-view="insights"]').click();
+    const linkSuggestion = () => element('#history-link-suggestions button');
+    await waitFor(() => linkSuggestion(), 'Exact-name history suggestion did not appear');
+    linkSuggestion().click();
+    if (!element('#history-link-preview').textContent.includes('Price histories stay separate')) {
+      throw new Error('Link confirmation did not explain price separation');
+    }
+    element('#save-history-link').click();
+    await waitFor(() => !element('#history-links').open && historyLinks.fixture, 'The link did not save');
+
+    const zucchini = [...frame.contentDocument.querySelectorAll('#product-list .product-name')]
+      .find(button => button.textContent === 'Zucchini');
+    zucchini.click();
+    if (element('#history-variant-field').hidden ||
+        frame.contentDocument.querySelectorAll('#product-purchases .product-row').length !== 4) {
+      throw new Error('Linked history did not show both units and all four lines');
+    }
+    const variant = element('#history-variant');
+    variant.value = 'zucchini|each';
+    variant.dispatchEvent(new Event('change', {bubbles: true}));
+    if (frame.contentDocument.querySelectorAll('#price-chart g.price-series').length !== 2 ||
+        !element('#price-chart svg text').textContent.startsWith('$')) {
+      throw new Error('Price chart did not show currency ticks and one series per store');
+    }
+    const exactLine = [...frame.contentDocument.querySelectorAll('#product-purchases .product-row')]
+      .find(button => button.textContent.includes('Fixture Market') && button.textContent.includes('$2.49'));
+    exactLine.click();
+    const highlighted = () => element('.receipt-line-target');
+    await waitFor(() => highlighted()?.dataset.lineId === targetLine.id, 'The wrong receipt line was highlighted');
+    const targetBounds = highlighted().getBoundingClientRect();
+    if (Math.abs(targetBounds.top + targetBounds.height / 2 - frame.contentWindow.innerHeight / 2) > 4) {
+      throw new Error('Highlighted receipt line was not centered');
+    }
+    frame.contentWindow.history.back();
+    await waitFor(() => !element('#product-view').hidden, 'Back did not reopen Item history');
+    frame.contentWindow.history.forward();
+    await waitFor(() => highlighted()?.dataset.lineId === targetLine.id, 'Forward missed the receipt line');
+    frame.contentWindow.history.back();
+    await waitFor(() => !element('#product-view').hidden, 'Item history did not reopen for unlink');
+    element('#edit-history-links').click();
+    element('#history-unlink-target').value = 'zucchini|lb';
+    element('#remove-history-link').click();
+    await waitFor(() => !element('#history-links').open && !historyLinks.fixture, 'Unlink did not save');
+    element('#edit-history-links').click();
+    const linkSearch = element('#history-link-search');
+    linkSearch.value = 'yellow';
+    linkSearch.dispatchEvent(new Event('input', {bubbles: true}));
+    const linkTarget = element('#history-link-target');
+    linkTarget.value = 'yellow squash|lb';
+    linkTarget.dispatchEvent(new Event('change', {bubbles: true}));
+    element('#save-history-link').click();
+    await waitFor(() => !element('#history-links').open && historyLinks.fixture?.[1][0] === 'yellow squash',
+      'Manual linking missed the differently named one-time variant');
+    result.textContent = 'PASS: merge, receipt review, search, export selection, linked history, price chart, and receipt navigation';
   } catch (error) {
     result.textContent = `FAIL: ${error.message}`;
   }

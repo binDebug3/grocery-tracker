@@ -1,6 +1,7 @@
 export async function requestJson(path, options, trackerId) {
   if (!path.startsWith('/api/trackers') && trackerId) {
-    path += `?tracker=${encodeURIComponent(trackerId)}`;
+    const separator = path.includes('?') ? '&' : '?';
+    path += `${separator}tracker=${encodeURIComponent(trackerId)}`;
   }
   const response = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...options});
   let result;

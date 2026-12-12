@@ -54,7 +54,7 @@
       <section id="receipts-view" class="view" hidden>
         <div class="receipt-list-controls">
           <div class="receipt-search-tools">
-            <label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, city, or date"></label>
+            <label class="search-field">Search receipts<input id="receipt-search" type="search" placeholder="Store, item, code, or price"></label>
             <button type="button" class="secondary-button" id="export-receipt-comparisons" disabled>Export comparisons</button>
             <button type="button" class="secondary-button" id="export-purchase-history" disabled>Export purchase CSV</button>
           </div>
@@ -163,7 +163,7 @@
           <ul id="coming-up-items" class="coming-up-items"></ul>
           <button type="button" class="plain-link" id="coming-up-toggle" hidden></button><p id="coming-up-empty" class="fine-print">Loading purchase history…</p>
         </section>
-        <div class="insight-grid"><section class="surface"><div class="section-head"><h2>Item spending</h2></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">PURCHASE TOTALS</div><h2>By store</h2></div></div><div id="store-chart"></div></section></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><h2>Item spending</h2></div><div id="category-chart"></div></section><section class="surface"><div class="section-head"><h2>Purchase totals</h2></div><div id="store-chart"></div></section></div>
         <section class="surface spending-section" aria-labelledby="spending-title">
           <div class="section-head">
             <h2 id="spending-title">Spending over time</h2>
@@ -172,12 +172,16 @@
           <p id="spending-note" class="fine-print"></p>
           <div id="spending-chart"></div>
         </section>
-        <section class="surface product-section"><div class="section-head"><div><div class="eyebrow">PRICE HISTORY</div><h2>Repeat purchases</h2></div><button type="button" class="secondary-button" id="open-merge" hidden>Merge items</button><span id="product-count"></span></div><button type="button" class="secondary-button" id="open-merge-suggestions" hidden>View possible merges</button><span id="merge-check-status" class="fine-print" role="status"></span><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><div id="product-list"></div></section>
+        <section class="surface product-section"><div class="section-head"><h2>Repeat purchases</h2><button type="button" class="secondary-button" id="open-merge" hidden>Merge items</button><span id="product-count"></span></div><button type="button" class="secondary-button" id="open-merge-suggestions" hidden>View possible merges</button><span id="merge-check-status" class="fine-print" role="status"></span><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><button type="button" class="plain-link" id="open-history-links" hidden>Link purchase history</button><div id="history-link-suggestions"></div><div id="product-list"></div></section>
       </section>
       <section id="product-view" class="view" hidden>
-        <div class="review-heading"><div><div class="eyebrow">ITEM PRICE HISTORY</div><h2 id="product-title">Item</h2></div><span id="product-unit" class="status"></span></div>
+        <div class="review-heading"><div><h2 id="product-title">Item</h2></div><span id="product-unit" class="status"></span></div>
+        <div class="product-history-actions">
+          <label id="history-variant-field" hidden>Price history for <select id="history-variant"></select></label>
+          <button type="button" class="secondary-button" id="edit-history-links">Link purchase history</button>
+        </div>
         <div class="metric-grid" id="product-metrics"></div>
-        <div class="insight-grid"><section class="surface"><div class="section-head"><div><div class="eyebrow">OVER TIME</div><h2>Price per unit</h2></div></div><div id="price-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SAME ITEM</div><h2>Stores</h2></div></div><div id="product-stores"></div></section></div>
+        <div class="insight-grid"><section class="surface"><div class="section-head"><h2>Price per unit</h2></div><div id="price-chart"></div></section><section class="surface"><div class="section-head"><div><div class="eyebrow">SAME ITEM</div><h2>Stores</h2></div></div><div id="product-stores"></div></section></div>
         <section class="surface product-section"><div class="section-head"><h2>Purchases</h2><span id="product-purchase-count"></span></div><div id="product-purchases"></div></section>
       </section>
       <section id="rules-view" class="view" hidden>
@@ -256,6 +260,24 @@
       <button value="move" class="primary-button">Move to Uncategorized</button>
       <button value="keep" class="secondary-button">Remove and keep existing labels</button>
       <button value="cancel" class="plain-link" autofocus>Cancel</button>
+    </form>
+  </dialog>
+  <dialog id="history-links" aria-labelledby="history-links-title">
+    <form>
+      <div class="dialog-head">
+        <h2 id="history-links-title">Link purchase history</h2>
+        <button type="button" class="close-button" id="close-history-links" aria-label="Close">×</button>
+      </div>
+      <label id="history-link-source-field" hidden>Item<select id="history-link-source"></select></label>
+      <label class="search-field">Find a variant<input id="history-link-search" type="search"></label>
+      <label>Variant<select id="history-link-target"></select></label>
+      <p id="history-link-preview"></p>
+      <button type="submit" class="primary-button" id="save-history-link">Link purchase history</button>
+      <div id="history-link-members" hidden>
+        <label>Linked variant<select id="history-unlink-target"></select></label>
+        <button type="button" class="secondary-button" id="remove-history-link">Unlink variant</button>
+      </div>
+      <p class="fine-print" id="history-link-status" role="status"></p>
     </form>
   </dialog>
   <dialog id="merge-suggestions" aria-labelledby="merge-suggestions-title">
@@ -377,7 +399,7 @@
       </div>
       <fieldset id="receipt-export-scope">
         <legend>Receipts to export</legend>
-        <label><input type="radio" name="scope" value="selected"><span id="export-selected-label">Selected receipts</span></label>
+        <div class="export-selected-row"><label><input type="radio" name="scope" value="selected"><span id="export-selected-label">Selected receipts</span></label><button type="button" class="secondary-button" id="export-select-receipts" hidden>Select</button></div>
         <label><input type="radio" name="scope" value="all"><span id="export-all-label">All confirmed receipts</span></label>
       </fieldset>
       <p class="fine-print">Includes the original parse, corrected receipt, OCR text, and parser version where available.</p>
