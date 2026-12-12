@@ -15,8 +15,8 @@
       <nav aria-label="Main navigation">
         <button class="nav-link active" data-view="home">⌂ <span>Home</span></button>
         <button class="nav-link" data-view="receipts">▣ <span>Receipts</span></button>
+        <button class="nav-link" data-view="prices">◇ <span>Prices</span></button>
         <button class="nav-link" data-view="insights">▥ <span>Insights</span></button>
-        <button class="nav-link" data-view="rules">◇ <span>Rules</span></button>
         <button class="nav-link" data-view="settings">⚙ <span>Settings</span></button>
       </nav>
     </aside>
@@ -144,6 +144,7 @@
           </form>
         </div>
       </section>
+      <section id="prices-view" class="view" hidden></section>
       <section id="insights-view" class="view" hidden>
         <div class="toolbar"><label>Time period<select id="insights-period">
           <option value="month">This month</option>
@@ -244,7 +245,7 @@
       </section>
     </main>
   </div>
-  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="rules">◇<span>Rules</span></button><button class="mobile-link" data-view="settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l.7 3 2.8.8 2.5-1 2 4-2.3 2.2 0 2 2.3 2.2-2 4-2.8-1.1-2.5.9-.7 3H9l-.7-3-2.5-.9L3 20l-2-4 2.3-2.2v-2L1 9.6l2-4 2.5 1L8.3 6 9 3Z"/><circle cx="12" cy="12.5" r="3"/></svg><span>Settings</span></button></nav>
+  <nav class="bottom-nav" aria-label="Mobile navigation"><button class="mobile-link active" data-view="home">⌂<span>Home</span></button><button class="mobile-link" data-view="receipts">▣<span>Receipts</span></button><button class="mobile-link" data-view="prices">◇<span>Prices</span></button><button class="mobile-link" data-view="insights">▥<span>Insights</span></button><button class="mobile-link" data-view="settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l.7 3 2.8.8 2.5-1 2 4-2.3 2.2 0 2 2.3 2.2-2 4-2.8-1.1-2.5.9-.7 3H9l-.7-3-2.5-.9L3 20l-2-4 2.3-2.2v-2L1 9.6l2-4 2.5 1L8.3 6 9 3Z"/><circle cx="12" cy="12.5" r="3"/></svg><span>Settings</span></button></nav>
   <dialog id="ai-preview-dialog" aria-labelledby="ai-preview-title">
     <form method="dialog">
       <h2 id="ai-preview-title">Review data before sending</h2>

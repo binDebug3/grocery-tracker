@@ -243,7 +243,7 @@ async function startTrackers() {
   document.querySelector('#tracker-select-label').hidden = false;
   views.settings.prepend(document.querySelector('#tracker-picker'));
   const initialView = location.hash.slice(1);
-  showView(['settings', 'insights'].includes(initialView) ? initialView : 'home');
+  showView(['settings', 'insights', 'prices', 'receipts', 'rules', 'settings-preferences', 'settings-rules', 'settings-categories', 'settings-tracker', 'settings-ai'].includes(initialView) ? initialView : 'home');
 }
 
 const themeSelect = document.querySelector('#theme-select');

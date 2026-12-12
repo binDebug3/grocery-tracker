@@ -546,7 +546,11 @@ class GroceryHandler(BaseHTTPRequestHandler):
         """
         path = urlsplit(self.path).path
         route = self.receipt_route(path)
-        if path not in {"/api/insights/items", "/api/insights/price-details", "/api/rules"} and route is None:
+        if (
+            path
+            not in {"/api/insights/items", "/api/insights/price-details", "/api/rules"}
+            and route is None
+        ):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         receipt_id, action = route or ("", "")
@@ -577,7 +581,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         (item_id, tracker_id),
                     ).fetchone()
                     if available is None:
-                        self.send_json(HTTPStatus.NOT_FOUND, {"error": "Item unavailable"})
+                        self.send_json(
+                            HTTPStatus.NOT_FOUND, {"error": "Item unavailable"}
+                        )
                         return
                     details = payload.get("details", {})
                     if not isinstance(details, dict):
@@ -592,8 +598,10 @@ class GroceryHandler(BaseHTTPRequestHandler):
                         quantity = float(str(details.get("quantity", "0")))
                         if not 0 < quantity < 1_000_000:
                             raise ValueError("Quantity must be positive and finite")
-                        if not all(str(details.get(key, "")).strip()
-                                   for key in ("variant", "unit", "county")):
+                        if not all(
+                            str(details.get(key, "")).strip()
+                            for key in ("variant", "unit", "county")
+                        ):
                             raise ValueError("Variant, unit and county are required")
                     with connection:
                         connection.execute(

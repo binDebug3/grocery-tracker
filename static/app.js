@@ -1,3 +1,4 @@
+import {renderSettingsLayout} from './settings-layout.js';
 import {
   loadReceipts, placeReceiptUpload, receiptRow, receipts, setReceipts,
 } from './receipt-list.js';
@@ -9,6 +10,7 @@ import {requestJson} from './api.js';
 import {leaveReceiptReview, openReceipt} from './receipt-review.js';
 
 const views = {
+  prices: document.querySelector('#prices-view'),
   home: document.querySelector('#home-view'),
   receipts: document.querySelector('#receipts-view'),
   review: document.querySelector('#review-view'),
@@ -47,26 +49,28 @@ const insightsPeriod = document.querySelector('#insights-period');
 
 function showView(name, item = null, fromHistory = false, allTime = false, period = insightsPeriod.value, receiptLine = null) {
   if (!activeTracker) return;
+  if (name === 'rules') name = 'settings-rules';
+  const settingsPage = name === 'settings' || name.startsWith('settings-');
   const insightRangeChanged = name === 'insights' && currentPage?.period !== period;
   if (!fromHistory && (currentPage?.name !== name || currentPage?.item !== item || currentPage?.allTime !== allTime || insightRangeChanged || currentPage?.receiptLine !== receiptLine)) {
     const page = {name, item, allTime, receiptLine, hasPrevious: !!currentPage};
     if (name === 'insights') page.period = period;
-    if (currentPage) history.pushState(page, '');
-    else history.replaceState(page, '');
+    if (currentPage) history.pushState(page, '', '#' + name);
+    else history.replaceState(page, '', '#' + name);
     currentPage = page;
   }
   backView.hidden = !currentPage?.hasPrevious;
   if (name !== 'review') leaveReceiptReview();
   if (name !== 'insights') cancelMergeRefresh();
-  for (const [key, element] of Object.entries(views)) element.hidden = key !== name;
+  for (const [key, element] of Object.entries(views)) element.hidden = key !== (settingsPage ? 'settings' : name);
   const titles = {home: 'Home', receipts: 'Receipts', review: 'Receipt review', insights: 'Insights', product: 'Item history', rules: 'Rules', settings: 'Settings'};
-  document.querySelector('#page-title').textContent = titles[name];
+  document.querySelector('#page-title').textContent = settingsPage ? renderSettingsLayout(name, ['admin', 'owner'].includes(activeTracker.role)) : name === 'prices' ? 'Prices' : titles[name];
   const onHome = name === 'home';
   placeReceiptUpload(onHome);
   const upload = document.querySelector('#open-upload');
   upload.hidden = name === 'home';
   upload.textContent = name === 'review' ? '＋ New receipt' : '＋ Add receipt';
-  const selected = name === 'review' ? 'receipts' : name === 'product' ? 'insights' : name;
+  const selected = name === 'review' ? 'receipts' : name === 'product' ? 'insights' : settingsPage ? 'settings' : name;
   document.querySelectorAll('nav [data-view]').forEach(button => {
     const active = button.dataset.view === selected;
     button.classList.toggle('active', active);
@@ -79,8 +83,9 @@ function showView(name, item = null, fromHistory = false, allTime = false, perio
     insightsPeriod.value = currentPage.period || period;
     loadInsights();
   }
-  if (name === 'rules') loadRules();
-  if (name === 'settings') loadSettings();
+  if (name === 'prices') loadInsights();
+  if (name === 'settings-rules') loadRules();
+  if (settingsPage) loadSettings();
   if (!receiptLine) window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
@@ -262,7 +267,7 @@ sidebarToggle.addEventListener('click', () => {
   sidebarToggle.setAttribute('aria-label', sidebar.hidden ? 'Show sidebar' : 'Hide sidebar');
 });
 window.addEventListener('popstate', event => {
-  if (!activeTracker || !views[event.state?.name]) return;
+  if (!activeTracker || !(views[event.state?.name] || event.state?.name?.startsWith('settings-'))) return;
   currentPage = event.state;
   const {name, item} = currentPage;
   if (name === 'review') openReceipt(item, true, currentPage.receiptLine);
@@ -270,6 +275,11 @@ window.addEventListener('popstate', event => {
   else showView(name, null, true);
 });
 
+window.addEventListener('hashchange', () => {
+  const name = location.hash.slice(1);
+  if (currentPage?.name === name) return;
+  if (views[name] || ['settings-preferences', 'settings-rules', 'settings-categories', 'settings-tracker', 'settings-ai'].includes(name)) showView(name);
+});
 initializeSettings();
 
 export {

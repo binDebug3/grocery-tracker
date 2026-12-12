@@ -827,7 +827,7 @@ function renderProductPrices(group) {
     comparisonLink.textContent = 'Expected prices by branch →';
     document.querySelector('#product-view .review-heading').append(comparisonLink);
   }
-  comparisonLink.onclick = () => { showView('insights'); openPriceComparison(group.name); };
+  comparisonLink.onclick = () => { showView('prices'); openPriceComparison(group.name); };
 
   const observations = group.observations.filter(item => Number.isFinite(item.unit_cents));
   const prices = observations.map(item => item.unit_cents);

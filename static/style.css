@@ -2690,8 +2690,6 @@ dialog p {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.price-tabs { display:flex; gap:16px; margin-bottom:20px; }
-.price-tabs .active { border-bottom:3px solid #648f48; }
 .price-change-table { width:100%; border-collapse:collapse; text-align:left; }
 .price-change-table td,.price-change-table th { padding:16px 8px; border-bottom:1px solid #88998055; }
 .price-change-table small { display:block; margin-top:6px; }
@@ -2794,3 +2792,26 @@ dialog p {
   gap: 8px;
   margin-block: 8px;
 }
+
+.settings-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; }
+.settings-layout[hidden], #settings-directory[hidden] { display: none; }
+.settings-navigation { display: flex; flex-direction: column; gap: 4px; }
+.settings-navigation h3 { font-size: 12px; margin: 20px 10px 6px; color: light-dark(#657562, #a8b9a5); }
+.settings-navigation a { padding: 10px; color: inherit; text-decoration: none; border-radius: 6px; }
+.settings-navigation a[aria-current] { background: light-dark(#e7efdf, #35482f); font-weight: 600; }
+.settings-directory-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; border-bottom: 1px solid light-dark(#dce3d6, #425044); color: inherit; text-decoration: none; }
+.settings-directory-row small { display: block; margin-top: 5px; color: light-dark(#657562, #a8b9a5); }
+#settings-directory { max-width: 740px; }
+#settings-directory h2 { font-size: 15px; margin: 24px 0 0; }
+.settings-directory-row:hover, .settings-navigation a:hover { background: light-dark(#edf2e8, #304031); }
+[data-settings-panel]:not(.settings-current) { display: none !important; }
+[data-settings-panel][hidden] { display: none !important; }
+.settings-back { display: inline-block; margin-bottom: 16px; }
+.settings-content { min-width: 0; }
+#prices-view .surface { overflow-x: auto; }
+@media(max-width:750px) { .settings-layout { display: block; } .settings-navigation { display: none; } }
+.price-change-table td:not(:first-child), .price-change-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.price-increase { color: light-dark(#a04b32, #eca58a); }
+.price-decrease { color: light-dark(#326b41, #a6cf99); }
+
+.settings-directory-row[hidden], .settings-navigation a[hidden] { display: none; }

@@ -7,27 +7,8 @@ let source = [];
 const root = document.createElement('section');
 root.className = 'surface';
 root.hidden = true;
-const spending = [...document.querySelector('#insights-view').children];
-const tabs = document.createElement('nav');
-tabs.className = 'price-tabs';
-const spendButton = document.createElement('button'); spendButton.textContent = 'Spending';
-const priceButton = document.createElement('button'); priceButton.textContent = 'Price changes';
-tabs.append(spendButton, priceButton);
-document.querySelector('#insights-view').prepend(tabs);
-document.querySelector('#insights-view').append(root);
-function switchTab(prices) {
-  for (const element of spending) {
-    if (element.querySelector('#insights-period')) continue;
-    element.hidden = prices;
-    element.style.display = prices ? 'none' : '';
-  }
-  root.hidden = !prices;
-  spendButton.classList.toggle('active', !prices);
-  priceButton.classList.toggle('active', prices);
-}
-spendButton.onclick = () => switchTab(false);
-priceButton.onclick = () => switchTab(true);
-switchTab(false);
+document.querySelector('#prices-view').append(root);
+root.hidden = false;
 function node(tag, text, className = '') { const element = document.createElement(tag); element.textContent = text; element.className = className; return element; }
 function action(text, callback) { const button = node('button', text, 'plain-link'); button.onclick = callback; return button; }
 function observations() {
@@ -83,6 +64,8 @@ function edit(item) {
 }
 function detail(item, all) {
   root.replaceChildren(action('← Back to price changes', render), node('h2', item.name), node('p', `${item.variant} · ${item.unit}`), action('Edit comparison details', () => edit(item))); 
+  const peers = all.filter(other => other.comparable && other.branch === item.branch && other.variant === item.variant && other.unit === item.unit && other.date === item.date && other.receipt.id !== item.receipt.id && other.price !== item.price);
+  if (peers.length) root.append(node('p', 'Another receipt on this date records a different price. Open the receipts below to compare.', 'fine-print'));
   const history = all.filter(other => other.variant === item.variant && other.unit === item.unit && other.comparable);
   const groups = new Map();
   for (const other of history) { if (!groups.has(other.branch)) groups.set(other.branch, []); groups.get(other.branch).push(other); }
@@ -105,11 +88,16 @@ function detail(item, all) {
     for (const purchase of items) root.append(action(`${purchase.date} · ${money(purchase.price)} / ${purchase.unit} · Open receipt`, () => openReceipt(purchase.receipt.id)));
   }
 }
-let countyFilter = ''; let branchFilter = '';
+let countyFilter = ''; let branchFilter = ''; let searchText = '';
+let requestedItem = null;
 function render() {
   const all = observations(); const selected = all.filter(item => inPeriod(item.receipt, document.querySelector('#insights-period').value));
   root.replaceChildren(node('h2', 'Price changes'));
   const toolbar = node('div', '', 'toolbar');
+  const periodLabel = node('label', 'Time period'); const periodSelect = document.createElement('select');
+  for (const option of document.querySelector('#insights-period').options) periodSelect.append(option.cloneNode(true));
+  periodSelect.value = document.querySelector('#insights-period').value;
+  periodSelect.onchange = () => { document.querySelector('#insights-period').value = periodSelect.value; render(); }; periodLabel.append(periodSelect); toolbar.append(periodLabel);
   const filters = document.createElement('details'); filters.append(node('summary', 'Filters'));
   for (const [key, title, value] of [['county', 'County', countyFilter], ['branch', 'Branch', branchFilter]]) {
     const label = node('label', title); const select = document.createElement('select');
@@ -118,7 +106,9 @@ function render() {
     for (const option of options) select.append(new Option(option.replaceAll('|', ' · '), option));
     select.value = value; select.onchange = () => { if (key === 'county') countyFilter = select.value; else branchFilter = select.value; render(); }; label.append(select); filters.append(label);
   }
-  toolbar.append(filters); root.append(toolbar);
+  const searchLabel = node('label', 'Find an item'); const search = document.createElement('input'); search.type = 'search'; search.value = searchText; search.placeholder = 'Eggs, milk, bread…';
+  search.oninput = () => { const position = search.selectionStart; searchText = search.value; render(); const input = root.querySelector('input[type=search]'); input.focus(); input.setSelectionRange(position, position); }; searchLabel.append(search);
+  toolbar.append(searchLabel, filters); root.append(toolbar);
   const usable = selected.filter(item => item.comparable && baseline(item, all));
   root.append(node('p', `${usable.length} of ${selected.length} purchases have enough comparable branch history.`, 'fine-print'));
   root.append(action(`${selected.filter(item => !item.comparable).length} purchases need details`, () => {
@@ -126,27 +116,28 @@ function render() {
     for (const item of selected.filter(item => !item.comparable)) root.append(action(`${item.name} · ${item.date} · ${money(item.price_cents)}`, () => edit(item)));
   }));
   const table = document.createElement('table'); table.className = 'price-change-table';
-  const header = document.createElement('tr'); for (const title of ['Item / purchase', 'Expected', 'Paid', 'Purchase impact']) header.append(node('th', title)); table.append(header);
-  const ranked = selected.filter(item => (!countyFilter || item.county === countyFilter) && (!branchFilter || item.branch === branchFilter)).map(item => ({item, expected: item.comparable ? baseline(item, all) : null})).sort((a, b) => Math.abs((b.item.price - (b.expected?.price ?? b.item.price)) * b.item.quantity) - Math.abs((a.item.price - (a.expected?.price ?? a.item.price)) * a.item.quantity));
+  const header = document.createElement('tr'); for (const title of ['Item / branch', 'Expected → paid', 'Change', 'Purchase impact']) header.append(node('th', title)); table.append(header);
+  const ranked = selected.filter(item => normalize(item.name).includes(normalize(searchText)) && (!countyFilter || item.county === countyFilter) && (!branchFilter || item.branch === branchFilter)).map(item => ({item, expected: item.comparable ? baseline(item, all) : null})).sort((a, b) => Math.abs((b.item.price - (b.expected?.price ?? b.item.price)) * b.item.quantity) - Math.abs((a.item.price - (a.expected?.price ?? a.item.price)) * a.item.quantity));
   for (const {item, expected} of ranked) {
     const row = document.createElement('tr'); const name = document.createElement('td'); name.append(action(item.name, () => item.comparable ? detail(item, all) : edit(item)), node('small', `${item.receipt.merchant} · ${item.receipt.street || 'Branch unknown'} · ${item.date}`));
-    const peers = item.comparable ? all.filter(other => other.comparable && other.branch === item.branch && other.variant === item.variant && other.unit === item.unit && other.date === item.date && other.receipt.id !== item.receipt.id && other.price !== item.price) : [];
-    if (peers.length) name.append(action('Different price on the same day →', () => {
-      root.replaceChildren(action('← Back to price changes', render), node('h2', item.name), node('p', 'Recorded prices differ. The cause is unknown.'));
-      for (const purchase of [item, ...peers]) root.append(action(`${purchase.receipt.purchased_at} · ${money(purchase.price)} / ${purchase.unit} · Open receipt`, () => openReceipt(purchase.receipt.id)));
-    }));
     const fallback = !expected && item.comparable ? baseline(item, all, true) : null;
-    row.append(name, node('td', expected ? `${money(expected.price)} / ${item.unit}` : fallback ? `${money(fallback.price)} · Other branches in county` : 'More details or history needed'), node('td', item.comparable ? `${money(item.price)} / ${item.unit}` : money(item.price_cents)));
+    const prices = node('td', expected ? `${money(expected.price)} → ${money(item.price)}` : money(item.comparable ? item.price : item.price_cents));
+    prices.append(node('small', item.comparable ? `per ${item.unit}` : 'Purchase total'));
+    if (!expected) prices.append(node('small', fallback ? `${money(fallback.price)} at other branches in county` : 'More details or history needed'));
+    const percent = expected && expected.price > 0 ? `${item.price >= expected.price ? '+' : ''}${Math.round((item.price / expected.price - 1) * 100)}%` : '—';
     const delta = expected ? (item.price - expected.price) * item.quantity : null;
-    row.append(node('td', delta === null ? '—' : `${delta >= 0 ? '+' : '−'}${money(Math.abs(delta))} (${expected.price > 0 ? Math.round((item.price / expected.price - 1) * 100) + '%' : 'previously free'})`)); table.append(row);
+    const impact = node('td', delta === null ? '—' : `${delta >= 0 ? '+' : '−'}${money(Math.abs(delta))}`);
+    impact.className = delta > 0 ? 'price-increase' : delta < 0 ? 'price-decrease' : '';
+    row.append(name, prices, node('td', percent), impact); table.append(row);
   }
   if (!ranked.length) root.append(node('p', 'No purchases match this period and these filters.'));
   root.append(table);
 }
-export function updatePriceChanges(purchases) { source = purchases; render(); }
+export function updatePriceChanges(purchases) { source = purchases; render(); if (requestedItem) { const name = requestedItem; requestedItem = null; openPriceComparison(name); } }
 
 export function openPriceComparison(name) {
-  switchTab(true);
+  requestedItem = name;
+
   const all = observations();
   const item = all.find(value => normalize(value.name) === normalize(name));
   if (item) { if (item.comparable) detail(item, all); else edit(item); }

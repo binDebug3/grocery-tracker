@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:
