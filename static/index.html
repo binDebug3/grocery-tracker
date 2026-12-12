@@ -173,7 +173,19 @@
           <p id="spending-note" class="fine-print"></p>
           <div id="spending-chart"></div>
         </section>
-        <section class="surface product-section"><div class="section-head"><h2>Repeat purchases</h2><button type="button" class="secondary-button" id="open-merge" hidden>Merge items</button><span id="product-count"></span></div><button type="button" class="secondary-button" id="open-merge-suggestions" hidden>View possible merges</button><span id="merge-check-status" class="fine-print" role="status"></span><label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label><button type="button" class="plain-link" id="open-history-links" hidden>Link purchase history</button><div id="history-link-suggestions"></div><div id="product-list"></div></section>
+        <section class="surface product-section">
+          <div class="section-head"><h2>Repeat purchases</h2><span id="product-count"></span></div>
+          <div class="repeat-purchase-tools">
+            <label class="search-field">Find an item<input id="product-search" type="search" placeholder="Apples, milk, bread…"></label>
+            <div class="repeat-purchase-actions">
+              <button type="button" class="secondary-button" id="open-history-links" hidden>Link purchase history</button>
+              <button type="button" class="secondary-button" id="open-merge" hidden>Merge items</button>
+              <button type="button" class="secondary-button" id="open-merge-suggestions" hidden>View possible merges</button>
+            </div>
+          </div>
+          <span id="merge-check-status" class="fine-print" role="status"></span>
+          <div id="product-list"></div>
+        </section>
       </section>
       <section id="product-view" class="view" hidden>
         <div class="review-heading"><div><h2 id="product-title">Item</h2></div><span id="product-unit" class="status"></span></div>
@@ -269,6 +281,10 @@
         <h2 id="history-links-title">Link purchase history</h2>
         <button type="button" class="close-button" id="close-history-links" aria-label="Close">×</button>
       </div>
+      <fieldset id="history-link-suggestions" hidden>
+        <legend>Suggested links</legend>
+        <div></div>
+      </fieldset>
       <label id="history-link-source-field" hidden>Item<select id="history-link-source"></select></label>
       <label class="search-field">Find a variant<input id="history-link-search" type="search"></label>
       <label>Variant<select id="history-link-target"></select></label>

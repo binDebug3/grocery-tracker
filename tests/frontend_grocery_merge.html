@@ -137,8 +137,8 @@
       'Retry did not return to the checking state');
     await waitFor(() => finishCheck, 'Retry did not reach the API');
     finishCheck(Response.json({status: 'checked', revision: 'fixture', suggestions: []}));
-    await waitFor(() => status.textContent === 'No possible merges found.' && button.hidden,
-      'The successful empty result was not visible');
+    await waitFor(() => status.textContent === '' && button.hidden,
+      'The empty check left status text or a merge suggestion');
 
     finishCheck = undefined;
     element('[data-view="home"]').click();
@@ -325,9 +325,13 @@
     element('[data-close-export]').click();
 
     element('[data-view="insights"]').click();
-    const linkSuggestion = () => element('#history-link-suggestions button');
-    await waitFor(() => linkSuggestion(), 'Exact-name history suggestion did not appear');
-    linkSuggestion().click();
+    await waitFor(() => !element('#open-history-links').hidden, 'History linking action did not appear');
+    element('#open-history-links').click();
+    const linkSuggestion = element('#history-link-suggestions button');
+    if (!linkSuggestion || !element('#history-links').open) {
+      throw new Error('Exact-name history suggestion did not appear inside the dialog');
+    }
+    linkSuggestion.click();
     if (!element('#history-link-preview').textContent.includes('Price histories stay separate')) {
       throw new Error('Link confirmation did not explain price separation');
     }

@@ -190,7 +190,6 @@ function renameRepeatPurchase(button, group) {
 
 function renderProductList() {
   const list = document.querySelector('#product-list'); list.replaceChildren();
-  renderHistoryLinkSuggestions();
   const mergeable = manualMergeGroups();
   document.querySelector('#open-merge').hidden = mergeable.length < 2;
   document.querySelector('#open-history-links').hidden = mergeable.length < 2;
@@ -624,14 +623,13 @@ function membersFor(key) {
   return Object.values(historyLinks).find(members => members.some(member => historyKey(member) === key));
 }
 
-function renderHistoryLinkSuggestions() {
-  const container = document.querySelector('#history-link-suggestions');
+function renderHistoryLinkSuggestions(choices) {
+  const section = document.querySelector('#history-link-suggestions');
+  const container = section.querySelector('div');
   container.replaceChildren();
-  const query = document.querySelector('#product-search').value.trim().toLowerCase();
   const others = new Map();
-  for (const variant of manualMergeGroups()) {
+  for (const variant of choices) {
     const name = variant.name.toLowerCase();
-    if (!name.includes(query)) continue;
     if (!others.has(name)) others.set(name, []);
     others.get(name).push(variant);
   }
@@ -643,10 +641,15 @@ function renderHistoryLinkSuggestions() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'plain-link';
-    button.textContent = `Link purchase history for ${source.name}`;
-    button.addEventListener('click', () => openHistoryLinks(source, button, target.key));
+    button.textContent = `${source.name} · ${unitDescription(source.unit)} / ${unitDescription(target.unit)}`;
+    button.addEventListener('click', () => {
+      historySource.value = source.key;
+      setHistorySource(source, target.key);
+      historySave.focus();
+    });
     container.append(button);
   }
+  section.hidden = !container.childElementCount;
 }
 
 const historyDialog = document.querySelector('#history-links');
@@ -725,6 +728,7 @@ function openHistoryLinks(source, trigger, preferred = '') {
   historySource.replaceChildren(...choices.map(variant => new Option(variantLabel(variant), variant.key)));
   historySource.value = selected.key;
   setHistorySource(selected, preferred);
+  renderHistoryLinkSuggestions(source ? [] : choices);
   historyDialog.showModal();
   (source ? historySearch : historySource).focus();
 }

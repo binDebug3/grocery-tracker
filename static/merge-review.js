@@ -279,7 +279,6 @@ function renderMergeSuggestions() {
   mergeSuggestionsButton.textContent = failed ? 'Retry merge check' : `View possible merges (${visible.length})`;
   mergeCheckStatus.textContent = mergeChecking ? 'Checking for possible merges…'
     : failed ? 'Could not check for possible merges.'
-    : mergeResultStatus === 'checked' && !hasMatches ? 'No possible merges found.'
     : '';
   mergeSuggestionList.replaceChildren();
   if (!visible.length) mergeSuggestionList.append(label('No possible merges to review.'));
