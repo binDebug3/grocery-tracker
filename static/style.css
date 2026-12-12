@@ -668,7 +668,7 @@ dialog p {
 .comparison-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 0; border-bottom: 1px solid #e5ebe3; }
 .fine-print { color: #79877b; font-size: 12px; line-height: 1.5; }
 .price-svg { width: 100%; height: auto; overflow: visible; }
-.chart-axis { stroke: #dce6dc; stroke-width: 2; }
+.chart-axis { stroke: #dce6dc; stroke-width: 1; stroke-opacity: 0.22; }
 .chart-line { fill: none; stroke: #2b7a4c; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .chart-dot { fill: #2b7a4c; }
 .chart-labels { display: flex; justify-content: space-between; gap: 12px; color: #718075; font-size: 12px; }
@@ -1583,8 +1583,17 @@ dialog p {
     clip-path: inset(50%);
   }
   .item-editor .item-name, .item-editor .item-category { min-width: 0; }
+  .item-editor .item-category {
+    grid-column: -3 / -2;
+    grid-row: 1;
+  }
   .item-editor .confidence-cue { left: 24px; top: 7px; }
-  .item-editor .remove-item { position: static; justify-self: center; }
+  .item-editor .remove-item {
+    grid-column: -2 / -1;
+    grid-row: 1;
+    position: static;
+    justify-self: center;
+  }
   .item-editor .price-hint, .item-editor .item-remember, .item-editor .catalog-candidate {
     grid-column: 2 / -2;
     justify-self: start;
@@ -1607,12 +1616,20 @@ dialog p {
   font-weight: 700;
 }
 .category-action { width: 100%; }
-.category-action:hover .bar-label, .product-name:hover { text-decoration: underline; }
+.category-action:hover .bar-label, .repeat-purchase-info:hover .product-name { text-decoration: underline; }
 #categorize-purchases { margin-top: 10px; }
 #categorize-purchases[hidden] { display: none; }
 .uncategorized-dialog-content { padding: 20px; max-height: min(80vh, 650px); overflow: auto; }
-.repeat-purchase { padding: 12px 2px; justify-content: space-between; }
-.repeat-purchase-info { min-width: 0; overflow-wrap: anywhere; }
+.repeat-purchase { padding: 0 2px; justify-content: space-between; }
+.repeat-purchase-info {
+  align-self: stretch;
+  min-width: 0;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .product-history { flex: 0 0 auto; }
 .spending-section { margin-top: 18px; }
 .spending-section .section-head { align-items: center; }
@@ -1990,12 +2007,14 @@ dialog p {
 .topbar #back-view { margin: 0; padding: 6px 0; }
 
 .selected-photo-remove-text { display: none; }
+#home-view :is(.surface, .metric:not(:where(.metric-action:hover))) {
+  background-color: light-dark(#fcfdfa, #222624);
+}
 #home-upload {
   margin-bottom: 16px;
   padding: 15px;
   max-inline-size: 580px;
   border-radius: 12px;
-  background-color: light-dark(#fcfdfa, #222624);
 }
 @media (max-width: 850px) {
   #home-upload { max-inline-size: none; }
@@ -2750,7 +2769,13 @@ dialog p {
   stroke-width: 2.5;
 }
 
-.price-series circle { fill: currentColor; }
+.price-point { cursor: pointer; }
+.price-point-hit { fill: transparent; }
+.price-point-dot { fill: currentColor; }
+.price-point:is(:hover, :focus-visible) .price-point-dot {
+  stroke: currentColor;
+  stroke-width: 3;
+}
 
 .price-legend {
   display: flex;

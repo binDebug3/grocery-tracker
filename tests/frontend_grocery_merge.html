@@ -301,7 +301,9 @@
       {id: receipt.id, merchant: 'Fixture Market', purchased_at: today,
         total_cents: 448, items: [firstLine, targetLine]},
       {id: 'second-store', merchant: 'Other Market', purchased_at: today,
-        total_cents: 628, items: [item('second-each', 'each', 249), weightLine, squash]},
+        total_cents: 678, items: [item('second-each', 'each', 299), weightLine, squash]},
+      {id: 'older-visit', merchant: 'Other Market', purchased_at: '2020-01-02',
+        total_cents: 229, items: [item('older-each', 'each', 229)]},
     );
     element('[data-view="receipts"]').click();
     await waitFor(() => !element('#export-receipt-comparisons').disabled, 'Receipt did not become exportable');
@@ -334,10 +336,11 @@
 
     const zucchini = [...frame.contentDocument.querySelectorAll('#product-list .product-name')]
       .find(button => button.textContent === 'Zucchini');
-    zucchini.click();
+    zucchini.closest('button').querySelector('.insight-item-date').click();
     if (element('#history-variant-field').hidden ||
-        frame.contentDocument.querySelectorAll('#product-purchases .product-row').length !== 4) {
-      throw new Error('Linked history did not show both units and all four lines');
+        frame.contentDocument.querySelectorAll('#product-purchases .product-row').length !== 5 ||
+        !element('#product-purchases').textContent.includes('2020-01-02')) {
+      throw new Error('Linked history did not show both units and older purchases');
     }
     const variant = element('#history-variant');
     variant.value = 'zucchini|each';
@@ -361,6 +364,15 @@
     await waitFor(() => highlighted()?.dataset.lineId === targetLine.id, 'Forward missed the receipt line');
     frame.contentWindow.history.back();
     await waitFor(() => !element('#product-view').hidden, 'Item history did not reopen for unlink');
+    variant.value = 'zucchini|each';
+    variant.dispatchEvent(new Event('change', {bubbles: true}));
+    const point = [...frame.contentDocument.querySelectorAll('#price-chart .price-point')]
+      .find(dot => dot.getAttribute('aria-label').includes('Fixture Market') &&
+        dot.getAttribute('aria-label').endsWith('$2.49'));
+    point.querySelector('.price-point-dot').dispatchEvent(new MouseEvent('click', {bubbles: true}));
+    await waitFor(() => highlighted()?.dataset.lineId === targetLine.id, 'Chart dot opened the wrong receipt line');
+    frame.contentWindow.history.back();
+    await waitFor(() => !element('#product-view').hidden, 'Back did not return from the chart receipt');
     element('#edit-history-links').click();
     element('#history-unlink-target').value = 'zucchini|lb';
     element('#remove-history-link').click();

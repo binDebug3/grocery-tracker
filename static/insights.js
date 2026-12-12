@@ -176,8 +176,8 @@ function renameRepeatPurchase(button, group) {
     try {
       await saveInsightItems('name', allProductItems(group), value);
       renderProductList();
-      const name = [...document.querySelectorAll('.product-name')].find(button => button.textContent === value);
-      (name || document.querySelector('#product-search')).focus({preventScroll: true});
+      const name = [...document.querySelectorAll('.product-name')].find(label => label.textContent === value);
+      (name?.closest('button') || document.querySelector('#product-search')).focus({preventScroll: true});
     } catch (error) {
       message.textContent = error.message;
       save.disabled = false;
@@ -208,10 +208,11 @@ function renderProductList() {
   }
   for (const group of filtered) {
     const entry = document.createElement('div'); entry.className = 'repeat-purchase';
-    const info = document.createElement('div'); info.className = 'repeat-purchase-info';
-    const name = document.createElement('button'); name.className = 'product-name'; name.type = 'button';
-    name.textContent = group.name;
-    name.addEventListener('click', () => openProduct(group.key));
+    const info = document.createElement('button');
+    info.className = 'repeat-purchase-info';
+    info.type = 'button';
+    info.addEventListener('click', () => openProduct(group.key, false, true));
+    const name = label(group.name, 'product-name');
     const membership = membersFor(group.key);
     const variantDetail = membership ? `${membership.length} linked variants` : unitDescription(group.unit);
     const detail = label(`${group.observations.length} purchases · ${variantDetail}`, 'insight-item-date');
@@ -556,7 +557,7 @@ function drawPriceChart(target, observations) {
     return element;
   };
   const svg = node('svg', {
-    viewBox: `0 0 ${width} 158`, role: 'img', class: 'price-svg',
+    viewBox: `0 0 ${width} 158`, role: 'group', class: 'price-svg',
     'aria-label': `Unit price by store from ${first.purchased_at} to ${last.purchased_at}`,
   });
   for (let i = 0; i <= 3; i++) {
@@ -583,24 +584,35 @@ function drawPriceChart(target, observations) {
   let index = 0;
   for (const [store, items] of [...stores].sort(([a], [b]) => a.localeCompare(b))) {
     const color = (143 + index * 137.508) % 360;
-    const dash = ['none', '9 4', '3 4', '11 4 3 4'][index % 4];
     const series = node('g', {class: 'price-series', style: `--series-hue: ${color}`});
     if (items.length > 1) {
       series.append(node('polyline', {
         points: items.map(item => `${x(item.time)},${y(item.unit_cents)}`).join(' '),
-        'stroke-dasharray': dash,
       }));
     }
     for (const item of items) {
-      const point = node('circle', {cx: x(item.time), cy: y(item.unit_cents), r: 4});
-      point.append(node('title', {}, `${store} · ${item.purchased_at} · ${money(item.unit_cents)}`));
+      const description = `Open receipt · ${store} · ${item.purchased_at} · ${money(item.unit_cents)}`;
+      const point = node('g', {class: 'price-point', role: 'button', tabindex: '0', 'aria-label': description});
+      const position = {cx: x(item.time), cy: y(item.unit_cents)};
+      point.append(
+        node('title', {}, description),
+        node('circle', {...position, r: 12, class: 'price-point-hit'}),
+        node('circle', {...position, r: 4, class: 'price-point-dot'}),
+      );
+      const open = () => openReceipt(item.receipt_id, false, item.id);
+      point.addEventListener('click', open);
+      point.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (!event.repeat) open();
+      });
       series.append(point);
     }
     svg.append(series);
     const entry = document.createElement('li');
     const swatch = node('svg', {viewBox: '0 0 24 10', class: 'price-series', 'aria-hidden': 'true',
       style: `--series-hue: ${color}`});
-    swatch.append(node('polyline', {points: '0,5 24,5', 'stroke-dasharray': dash}));
+    swatch.append(node('polyline', {points: '0,5 24,5'}));
     entry.append(swatch, document.createTextNode(store));
     legend.append(entry);
     index++;
