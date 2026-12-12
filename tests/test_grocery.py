@@ -2277,3 +2277,77 @@ def test_duplicate_receipts_matches_pending_ocr_and_ignores_trash(
             store.find_receipt_photo(connection, store.DEFAULT_TRACKER, "images/b.jpg")
             is None
         )
+
+
+def test_receipt_batch_price_and_payment_regressions() -> None:
+    """Reconcile detached prices and exclude damaged payment labels."""
+    walmart = parse_lines(
+        [
+            {"text": row}
+            for row in (
+                "Walmart",
+                "5.72",
+                "COOKIES 072830081050 F",
+                "1.97",
+                "MILK 078742352010 F",
+                "2.50",
+                "POPCORN 028400637690 F",
+                "APPLE 847473001110 F",
+                "2.02 1b. @ 1.00 1b. / 1.88 3.80",
+                "13.99",
+                "SUBTOTAL",
+                "TAX",
+                "0.42",
+                "TOTAL",
+                "14.41",
+            )
+        ]
+    )
+    assert [item["price_cents"] for item in walmart["items"]] == [572, 197, 250, 380]
+    assert walmart["items"][0]["source_text"] == ["5.72", "COOKIES 072830081050 F"]
+
+    costco = parse_lines(
+        [
+            {"text": row}
+            for row in (
+                "COSTCO",
+                "20.99 A",
+                "6262016 BATH TISSUE",
+                "8.99 E",
+                "E",
+                "41114 BUTTER",
+                "13.99 E",
+                "E",
+                "1440704 PIZZA",
+                "43.97",
+                "SUBTOTAL",
+                "TAX",
+                "2.25",
+                "TOTAL",
+                "46.22",
+            )
+        ]
+    )
+    assert [item["price_cents"] for item in costco["items"]] == [2099, 899, 1399]
+    assert costco["subtotal_cents"] == 4397
+
+    smiths = parse_lines(
+        [
+            {"text": row}
+            for row in (
+                "Smiths",
+                "BEANS 1.00 B",
+                "TAX",
+                "0.03",
+                "ALA ***",
+                "1.03",
+                "REF#:013304 TOTAL: 1.03",
+                "USIA",
+                "1.03",
+                "CHANGE",
+                "0.00",
+            )
+        ]
+    )
+    assert [item["raw_name"] for item in smiths["items"]] == ["BEANS"]
+    assert smiths["total_cents"] == 103
