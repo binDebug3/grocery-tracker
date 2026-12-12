@@ -7,6 +7,14 @@
 <iframe title="Grocery Tracker fixture" width="960" height="520"></iframe>
 <script type="module">
   // Serve the repository root on loopback and open this page in a browser.
+  // The fixture frame needs a real same-origin URL for pushState and replaceState.
+  if (new URLSearchParams(location.search).has('fixture-frame')) {
+    document.body.replaceChildren();
+  } else {
+    await runRegression();
+  }
+
+  async function runRegression() {
   const staticPath = '/static';
   const frame = document.querySelector('iframe');
   if (new URLSearchParams(location.search).has('mobile')) frame.width = 390;
@@ -93,11 +101,18 @@
   }
 
   try {
+    await new Promise(resolve => {
+      frame.addEventListener('load', resolve, {once: true});
+      frame.src = '?fixture-frame';
+    });
     const source = await fetch(`${staticPath}/index.html`).then(response => response.text());
-    frame.srcdoc = source
+    const fixture = source
       .replace('href="/style.css"', `href="${staticPath}/style.css"`)
       .replace('src="/app.js"', `src="${staticPath}/app.js"`)
       .replace('<head>', '<head><script>window.fetch = parent.groceryFixtureFetch;<\/script>');
+    frame.contentDocument.open();
+    frame.contentDocument.write(fixture);
+    frame.contentDocument.close();
     const element = selector => frame.contentDocument.querySelector(selector);
     await waitFor(() => element('#tracker-select')?.value === 'fixture', 'Tracker did not load');
     const form = element('#upload-form');
@@ -394,5 +409,6 @@
     result.textContent = 'PASS: merge, receipt review, search, export selection, linked history, price chart, and receipt navigation';
   } catch (error) {
     result.textContent = `FAIL: ${error.message}`;
+  }
   }
 </script>
