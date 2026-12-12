@@ -600,9 +600,9 @@ class GroceryHandler(BaseHTTPRequestHandler):
                             raise ValueError("Quantity must be positive and finite")
                         if not all(
                             str(details.get(key, "")).strip()
-                            for key in ("variant", "unit", "county")
+                            for key in ("variant", "unit")
                         ):
-                            raise ValueError("Variant, unit and county are required")
+                            raise ValueError("Variant and unit are required")
                     with connection:
                         connection.execute(
                             "INSERT INTO price_details VALUES (?, ?) ON CONFLICT(item_id) "
