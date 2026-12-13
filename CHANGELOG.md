@@ -2,6 +2,13 @@
 
 Dated entries reflect changes recorded in the app’s published main branch.
 
+## 0.5.3 — 2026-12-13
+
+### Added
+
+- Exclude selected receipt items from period spending while keeping the original receipt total. Reopen **Exclude Items** to include them again.
+- Use the **With excluded items** filter to find affected receipts.
+
 ## 0.5.2 — 2026-12-12
 
 ### Changed
