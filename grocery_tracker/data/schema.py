@@ -12,7 +12,7 @@ from grocery_tracker.data.migrations import (
 )
 
 DEFAULT_TRACKER = "legacy"
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def connect(data_dir: Path, *, initial_owner: str | None = None) -> sqlite3.Connection:

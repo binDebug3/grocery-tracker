@@ -2,6 +2,12 @@
 
 Dated entries reflect changes recorded in the app’s published main branch.
 
+## 0.5.4 — 2026-12-13
+
+### Fixed
+
+- Upgrade existing local databases to support receipt item spending exclusions.
+
 ## 0.5.3 — 2026-12-13
 
 ### Added

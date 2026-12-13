@@ -219,3 +219,29 @@ def test_parse_comparison_migrates_and_preserves_initial_output(tmp_path: Path) 
         assert json.loads(comparison["final_review_json"])["items"][0]["name"] == (
             "Organic whole milk"
         )
+
+
+def test_version_nine_adds_spending_exclusions(tmp_path: Path) -> None:
+    """Upgrade an existing local database and keep its receipt counted.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Isolated temporary data directory.
+    """
+    with store.connect(tmp_path) as connection:
+        receipt_id: str = store.create_receipt(connection, None, None)
+        assert store.save_review(
+            connection,
+            receipt_id,
+            {"total_cents": 300, "items": [{"name": "Bread", "price_cents": 300}]},
+        )
+        connection.execute("DROP INDEX items_spending_exclusions")
+        connection.execute("ALTER TABLE items DROP COLUMN excluded_from_spending")
+        connection.execute("PRAGMA user_version = 9")
+
+    with store.connect(tmp_path) as connection:
+        receipt: dict[str, Any] | None = store.get_receipt(connection, receipt_id)
+        assert receipt is not None
+        assert receipt["items"][0]["excluded_from_spending"] == 0
+        assert store.list_insight_purchases(connection)[0]["spending_cents"] == 300

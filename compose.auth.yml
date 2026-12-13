@@ -17,7 +17,7 @@ services:
       POSTGRES_PWD: ${GROCERY_TEMPORAL_DB_PASSWORD:?Set the Temporal database password}
 
   oauth2-proxy:
-    image: ghcr.io/bindebug3/grocery-tracker-proxy:${GROCERY_VERSION:-0.5.3}
+    image: ghcr.io/bindebug3/grocery-tracker-proxy:${GROCERY_VERSION:-0.5.4}
     build:
       context: .
       dockerfile: Dockerfile.proxy
