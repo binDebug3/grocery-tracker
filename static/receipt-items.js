@@ -1,6 +1,8 @@
 import {archivedCategories, categories, cents, ensureCategory, label} from './app.js';
 import {markPredictedCategory, setCatalogCandidate, updateItemNamePreview} from './receipt-item-fields.js';
 
+import {showSpendingExclusion} from './receipt-exclusions.js';
+
 export function createReceiptItems({markDirty, queueDraftSave, updateConfidenceSummary, updateReceiptCheck, updateConfirmButton}) {
   const itemControl = 'button, input, select, textarea, label, a';
 
@@ -262,6 +264,9 @@ export function createReceiptItems({markDirty, queueDraftSave, updateConfidenceS
     nameField.className = 'item-name';
     const nameLabel = itemField(discount ? 'Discount' : 'Item', item.name || '', 'item-name-label');
     const nameInput = nameLabel.querySelector('input');
+    nameInput.addEventListener('input', () => {
+      exclude.setAttribute('aria-label', `Exclude ${nameInput.value || 'item'} from spending`);
+    });
     const namePreview = document.createElement('button');
     namePreview.type = 'button'; namePreview.className = 'item-name-preview';
     namePreview.addEventListener('click', () => {
@@ -272,9 +277,20 @@ export function createReceiptItems({markDirty, queueDraftSave, updateConfidenceS
       nameField.classList.remove('item-name-editing');
       updateItemNamePreview(editor);
     });
-    nameField.append(nameLabel, namePreview);
+    const exclusion = document.createElement('label');
+    exclusion.className = 'item-exclusion';
+    const exclude = document.createElement('input');
+    exclude.type = 'checkbox';
+    exclude.setAttribute('aria-label', `Exclude ${nameInput.value || 'item'} from spending`);
+    exclude.checked = !!item.excluded_from_spending;
+    for (const type of ['input', 'change']) exclude.addEventListener(type, event => event.stopPropagation());
+    exclusion.append(exclude);
+    const excludedStatus = label('Excluded from spending', 'item-exclusion-status');
+    nameField.append(nameLabel, namePreview, exclusion, excludedStatus);
+
     main.append(nameField);
     editor.append(main);
+    showSpendingExclusion(editor, !!item.excluded_from_spending);
     updateItemNamePreview(editor);
     const amount = item.price_cents == null ? '' : (Math.abs(item.price_cents) / 100).toFixed(2);
     const price = itemField(discount ? 'Discount amount' : 'Price', amount, 'item-price');

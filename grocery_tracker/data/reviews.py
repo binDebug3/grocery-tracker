@@ -71,6 +71,7 @@ class ReviewItem(TypedDict):
     unit: str
     price_cents: int
     kind: Literal["purchase", "discount"]
+    excluded_from_spending: bool
 
 
 class ValidatedReview(TypedDict):
@@ -130,6 +131,7 @@ def _review_item(
             "unit": "",
             "price_cents": price,
             "kind": "discount",
+            "excluded_from_spending": item.get("excluded_from_spending") is True,
         }, False
     item_code = str(item.get("item_code", ""))[:14]
     if item_code and (not item_code.isdigit() or len(item_code) not in code_lengths):
@@ -148,6 +150,7 @@ def _review_item(
         "unit": str(item.get("unit", "each"))[:30],
         "price_cents": price,
         "kind": "purchase",
+        "excluded_from_spending": item.get("excluded_from_spending") is True,
     }, item.get("remember_name") is True and name != raw_name.strip()
 
 
@@ -280,8 +283,8 @@ def save_review(
         for position, item in enumerate(reviewed["items"]):
             connection.execute(
                 "INSERT INTO items (id, receipt_id, position, raw_name, item_code, "
-                "name, category, quantity, unit, price_cents, kind) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "name, category, quantity, unit, price_cents, kind, "
+                "excluded_from_spending) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     str(uuid.uuid4()),
                     receipt_id,
@@ -294,6 +297,7 @@ def save_review(
                     item["unit"],
                     item["price_cents"],
                     item["kind"],
+                    item["excluded_from_spending"],
                 ),
             )
             if item["kind"] == "discount":
@@ -316,3 +320,51 @@ def save_review(
                 item["category"],
             )
     return True
+
+
+def update_spending_exclusions(
+    connection: sqlite3.Connection,
+    receipt_id: str,
+    tracker_id: str,
+    revision: int,
+    changes: dict[str, bool],
+) -> int:
+    """Update saved exclusions while preserving item IDs and receipt evidence.
+
+    Parameters
+    ----------
+    connection : sqlite3.Connection
+        Open grocery database.
+    receipt_id : str
+        Confirmed receipt to update.
+    tracker_id : str
+        Authorized tracker.
+    revision : int
+        Version loaded by the editor.
+    changes : dict[str, bool]
+        Item IDs and their new exclusion states.
+
+    Returns
+    -------
+    int
+        New receipt revision.
+    """
+    with connection:
+        updated: sqlite3.Cursor = connection.execute(
+            "UPDATE receipts SET revision = revision + 1 "
+            "WHERE id = ? AND tracker_id = ? AND revision = ? "
+            "AND status = 'confirmed' AND deleted_at IS NULL",
+            (receipt_id, tracker_id, revision),
+        )
+        if updated.rowcount != 1:
+            raise ReviewConflict("This receipt changed. Reopen it before saving.")
+        changed: sqlite3.Cursor = connection.executemany(
+            "UPDATE items SET excluded_from_spending = ? "
+            "WHERE receipt_id = ? AND id = ?",
+            [(excluded, receipt_id, item_id) for item_id, excluded in changes.items()],
+        )
+        if changed.rowcount != len(changes):
+            raise ReviewConflict(
+                "These items changed. Reopen the receipt before saving."
+            )
+    return revision + 1

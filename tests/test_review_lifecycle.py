@@ -23,7 +23,9 @@ def test_incomplete_review_draft_survives_reopen_and_clears_on_confirm(
         receipt_id = store.create_receipt(connection, "images/source.jpg", None)
         draft = {
             "fields": {"merchant": "Market", "total": "12."},
-            "items": [{"name": "Chicken", "price_text": ""}],
+            "items": [
+                {"name": "Chicken", "price_text": "", "excluded_from_spending": True}
+            ],
         }
         assert store.save_review_draft(connection, receipt_id, draft)
     with store.connect(tmp_path) as connection:
@@ -32,6 +34,7 @@ def test_incomplete_review_draft_survives_reopen_and_clears_on_confirm(
         assert receipt["status"] == "uploaded"
         assert receipt["items"] == []
         assert receipt["draft"]["payload"] == draft
+        assert store.list_receipts(connection)[0]["has_excluded_items"]
         with pytest.raises(ValueError, match="Draft items"):
             store.save_review_draft(connection, receipt_id, {"items": "invalid"})
         assert store.save_review(
@@ -39,12 +42,22 @@ def test_incomplete_review_draft_survives_reopen_and_clears_on_confirm(
             receipt_id,
             {
                 "merchant": "Market",
-                "items": [{"name": "Chicken", "category": "Meat", "price_cents": 1200}],
+                "total_cents": 1200,
+                "items": [
+                    {
+                        "name": "Chicken",
+                        "category": "Meat",
+                        "price_cents": 1200,
+                        "excluded_from_spending": True,
+                    }
+                ],
             },
         )
         confirmed = store.get_receipt(connection, receipt_id)
         assert confirmed is not None
         assert confirmed["draft"] is None
+        assert confirmed["items"][0]["excluded_from_spending"]
+        assert store.list_insight_purchases(connection)[0]["spending_cents"] == 0
         assert not store.save_review_draft(connection, receipt_id, draft)
 
 

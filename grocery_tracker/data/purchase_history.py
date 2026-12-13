@@ -156,7 +156,11 @@ def list_insight_purchases(
     """
     selected = json.dumps(receipt_ids) if receipt_ids is not None else None
     purchases = connection.execute(
-        "SELECT id, merchant, purchased_at, street, city, state, zip_code, total_cents "
+        "SELECT id, merchant, purchased_at, street, city, state, zip_code, "
+        "total_cents, "
+        "COALESCE(MAX(0, total_cents - COALESCE((SELECT SUM(price_cents) "
+        "FROM items WHERE receipt_id = receipts.id AND excluded_from_spending = 1"
+        "), 0)), 0) AS spending_cents "
         "FROM receipts WHERE status = 'confirmed' AND deleted_at IS NULL "
         "AND tracker_id = ? AND (? IS NULL OR id IN (SELECT value FROM json_each(?))) "
         "ORDER BY purchased_at DESC, id DESC",
@@ -169,7 +173,7 @@ def list_insight_purchases(
             dict(item)
             for item in connection.execute(
                 "SELECT id, raw_name, name, category, quantity, unit, "
-                "price_cents, item_code "
+                "price_cents, item_code, excluded_from_spending "
                 "FROM items WHERE receipt_id = ? AND kind = 'purchase' "
                 "ORDER BY position",
                 (row["id"],),

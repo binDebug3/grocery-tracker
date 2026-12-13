@@ -40,6 +40,15 @@ def add_receipt_and_item_fields(connection: sqlite3.Connection) -> None:
         connection.execute(
             "ALTER TABLE items ADD COLUMN item_code TEXT NOT NULL DEFAULT ''"
         )
+    if "excluded_from_spending" not in item_columns:
+        connection.execute(
+            "ALTER TABLE items ADD COLUMN excluded_from_spending INTEGER "
+            "NOT NULL DEFAULT 0 CHECK (excluded_from_spending IN (0, 1))"
+        )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS items_spending_exclusions ON items(receipt_id) "
+        "WHERE excluded_from_spending = 1"
+    )
     if "kind" not in item_columns:
         connection.execute(
             "ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT 'purchase' "

@@ -13,9 +13,10 @@ export function createReceiptDrafts({getReceipt, isDirty, markDirty, clearReview
       const kind = editor.dataset.kind;
       const name = editor.querySelector('.item-name input').value;
       const price_text = editor.querySelector('.item-price input').value;
-      if (kind === 'discount') return {kind, name, price_text};
+      const excluded_from_spending = editor.classList.contains('spending-excluded');
+      if (kind === 'discount') return {kind, name, price_text, excluded_from_spending};
       return {
-        kind, name, price_text,
+        kind, name, price_text, excluded_from_spending,
         raw_name: editor.dataset.rawName || '', item_code: editor.dataset.itemCode || '', initial_name: editor.dataset.initialName || '',
         remember_name: editor.querySelector('.item-remember input').checked,
         manual_item: editor.dataset.manualItem === 'true',

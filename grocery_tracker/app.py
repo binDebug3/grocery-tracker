@@ -33,6 +33,8 @@ from grocery_tracker.web.receipt_jobs import queue_catalog, queue_receipt
 from grocery_tracker.web.receipt_requests import (
     keep_duplicate,
     restore_receipt,
+    save_receipt_draft,
+    save_spending_exclusions,
     start_catalog,
     upload_receipt,
 )
@@ -110,7 +112,7 @@ class GroceryHandler(BaseHTTPRequestHandler):
         receipt_id, action = match[1], match[2] or ""
         actions = {
             "GET": {""},
-            "PUT": {"", "draft"},
+            "PUT": {"", "draft", "spending-exclusions"},
             "POST": {
                 "ai-review",
                 "keep-duplicate",
@@ -488,16 +490,12 @@ class GroceryHandler(BaseHTTPRequestHandler):
                 if path == "/api/insights/items":
                     edit_insight_items(self, connection, tracker_id, payload)
                     return
-                if action == "draft":
-                    saved = store.save_review_draft(
-                        connection, receipt_id, payload, tracker_id=tracker_id
-                    )
-                    self.send_json(
-                        HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
-                        {"status": "saved"}
-                        if saved
-                        else {"error": "Receipt is unavailable for draft review"},
-                    )
+                receipt_action = {
+                    "draft": save_receipt_draft,
+                    "spending-exclusions": save_spending_exclusions,
+                }.get(action)
+                if receipt_action is not None:
+                    receipt_action(self, connection, tracker_id, receipt_id, payload)
                     return
                 if type(payload.get("revision")) is not int or payload["revision"] < 0:
                     raise ValueError("Reload the receipt before saving.")

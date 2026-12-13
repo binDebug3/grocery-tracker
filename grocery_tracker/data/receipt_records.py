@@ -219,7 +219,13 @@ def list_receipts(
     rows = connection.execute(
         "SELECT r.id, r.status, r.uploaded_at, r.merchant, r.purchased_at, "
         "r.city, r.state, r.total_cents, r.receipt_image, r.deleted_at, "
-        "d.updated_at AS draft_updated_at FROM receipts r "
+        "d.updated_at AS draft_updated_at, "
+        "(EXISTS (SELECT 1 FROM items i WHERE i.receipt_id = r.id "
+        "AND i.excluded_from_spending = 1) OR EXISTS ("
+        "SELECT 1 FROM json_each(d.payload_json, '$.items') "
+        "WHERE json_extract(CASE WHEN type = 'object' THEN value END, "
+        "'$.excluded_from_spending') = 1"
+        ")) AS has_excluded_items FROM receipts r "
         "LEFT JOIN review_drafts d ON d.receipt_id = r.id "
         "WHERE r.tracker_id = ? ORDER BY r.uploaded_at DESC, r.id DESC",
         (tracker_id,),

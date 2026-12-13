@@ -62,7 +62,8 @@ function openInsightCategory(category) {
 document.querySelector('#close-uncategorized').addEventListener('click', () => uncategorizedDialog.close());
 
 function renderInsightCategories(refreshList = true) {
-  const items = itemRows(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)));
+  const items = itemRows(purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value)))
+    .filter(item => !item.excluded_from_spending);
   const counts = new Map();
   for (const item of items) {
     const category = item.category || 'Uncategorized';
@@ -295,7 +296,7 @@ async function loadInsights() {
     const selected = purchases.filter(purchase => inPeriod(purchase, document.querySelector('#insights-period').value));
     const dated = selected.filter(purchaseDate).length;
     const categorized = itemRows(selected);
-    const totals = selected.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0);
+    const totals = selected.reduce((sum, purchase) => sum + purchase.spending_cents, 0);
     document.querySelector('#insights-coverage').textContent = `${dated} dated of ${selected.length} confirmed receipts`;
     document.querySelector('#insight-metrics').replaceChildren(
       metric('Purchase total', money(totals)),
@@ -305,7 +306,7 @@ async function loadInsights() {
     );
     updatePriceChanges(purchases);
     renderInsightCategories();
-    renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.total_cents || 0), 'Confirm store and total details to compare trips.');
+    renderBars(document.querySelector('#store-chart'), totalsBy(selected, purchase => purchase.merchant || 'Unknown store', purchase => purchase.spending_cents), 'Confirm store and total details to compare trips.');
     renderSpendingChart(purchases);
     renderProductList();
     renderComingUp();

@@ -167,7 +167,7 @@ async function loadHome() {
     document.querySelector('#home-category-period').textContent = periodLabel;
     const activeReceipts = receipts.filter(receipt => !receipt.deleted_at);
     const needingReview = activeReceipts.filter(receipt => receipt.status !== 'confirmed').length;
-    const spending = periodPurchases.reduce((sum, purchase) => sum + (purchase.total_cents || 0), 0);
+    const spending = periodPurchases.reduce((sum, purchase) => sum + purchase.spending_cents, 0);
     const trips = `${periodPurchases.length} confirmed ${periodPurchases.length === 1 ? 'trip' : 'trips'}`;
     const spendingCard = metric(period === 'month' ? 'Spent this month' : `Spent · ${periodLabel}`, money(spending), trips,
       () => showView('insights', null, false, false, period));
@@ -179,7 +179,7 @@ async function loadHome() {
     const recent = document.querySelector('#home-receipts'); recent.replaceChildren();
     if (!activeReceipts.length) recent.append(emptyState('Your first receipt goes here.', 'Use Add receipt to start your archive.'));
     else activeReceipts.slice(0, 3).forEach(receipt => recent.append(receiptRow(receipt)));
-    renderBars(document.querySelector('#home-categories'), totalsBy(itemRows(periodPurchases), item => item.category, item => item.price_cents), 'Confirm item details to see category spending.');
+    renderBars(document.querySelector('#home-categories'), totalsBy(itemRows(periodPurchases).filter(item => !item.excluded_from_spending), item => item.category, item => item.price_cents), 'Confirm item details to see category spending.');
   } catch (error) { document.querySelector('#home-metrics').textContent = error.message; }
 }
 

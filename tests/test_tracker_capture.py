@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -181,3 +182,64 @@ def _check_manual_capture(upload_path: str, image: str, queue: Mock) -> None:
         == 400
     )
     queue.assert_not_called()
+
+
+def test_spending_exclusions_preserve_receipt_lines(
+    tmp_path: Path, tracker_receipt: str
+) -> None:
+    """Apply and reverse exclusions through the authorized receipt API.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Temporary grocery data directory.
+    tracker_receipt : str
+        Protected fixture receipt identifier.
+    """
+    with store.connect(tmp_path) as connection:
+        assert store.save_review(
+            connection,
+            tracker_receipt,
+            {
+                "total_cents": 1200,
+                "items": [
+                    {"name": "Bread", "price_cents": 400},
+                    {"name": "Coffee", "price_cents": 800},
+                ],
+            },
+        )
+        receipt: dict[str, Any] | None = store.get_receipt(connection, tracker_receipt)
+    assert receipt is not None
+    item_id: str = receipt["items"][1]["id"]
+    revision: int = receipt["revision"]
+    route: str = f"/api/receipts/{tracker_receipt}/spending-exclusions?tracker=legacy"
+    change: dict[str, object] = {"revision": revision, "changes": {item_id: True}}
+    assert tracker_request("guest", "PUT", route, change)[0] == 404
+    invalid: dict[str, object] = {
+        "revision": revision,
+        "changes": {item_id: True, "missing": True},
+    }
+    assert tracker_request("admin", "PUT", route, invalid)[0] == 409
+    assert tracker_request("admin", "PUT", route, change)[0] == 200
+    assert tracker_request("admin", "PUT", route, change)[0] == 409
+
+    with store.connect(tmp_path) as connection:
+        saved: dict[str, Any] | None = store.get_receipt(connection, tracker_receipt)
+        assert saved is not None and saved["total_cents"] == 1200
+        assert saved["items"][1]["id"] == item_id
+        assert saved["items"][1]["price_cents"] == 800
+        assert saved["items"][1]["excluded_from_spending"]
+        insights: list[dict[str, Any]] = store.list_insight_purchases(connection)
+        assert insights[0]["total_cents"] == 1200
+        assert insights[0]["spending_cents"] == 400
+        assert store.list_receipts(connection)[0]["has_excluded_items"]
+        revision = saved["revision"]
+    assert (
+        tracker_request(
+            "admin", "PUT", route, {"revision": revision, "changes": {item_id: False}}
+        )[0]
+        == 200
+    )
+    with store.connect(tmp_path) as connection:
+        assert store.list_insight_purchases(connection)[0]["spending_cents"] == 1200
+        assert not store.list_receipts(connection)[0]["has_excluded_items"]

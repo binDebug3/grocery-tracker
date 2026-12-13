@@ -71,6 +71,7 @@
             <button type="button" data-receipt-filter="all" aria-pressed="true">All</button>
             <button type="button" data-receipt-filter="needs-review" aria-pressed="false">Needs review</button>
             <button type="button" data-receipt-filter="confirmed" aria-pressed="false">Confirmed</button>
+            <button type="button" data-receipt-filter="excluded" aria-pressed="false">With excluded items</button>
           </div>
           <button class="receipt-trash-filter" type="button" data-receipt-filter="trash" aria-pressed="false">Trash</button>
           <p class="fine-print" id="receipt-count" role="status">0 receipts</p>
@@ -130,6 +131,7 @@
             </div>
             <div class="item-add-actions">
               <button type="button" class="secondary-button" id="add-discount">Add discount</button>
+              <button type="button" class="primary-button" id="exclude-items" aria-controls="item-list">Exclude Items</button>
               <button type="button" class="secondary-button" id="add-item-bottom">Add item</button>
             </div>
             <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>

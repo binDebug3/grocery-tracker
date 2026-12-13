@@ -104,6 +104,7 @@ function receiptRow(receipt, compact = false) {
   middle.append(date);
   if (receipt.receipt_image && !receipt.deleted_at && receipts.some(other => other.id !== receipt.id && !other.deleted_at && other.receipt_image === receipt.receipt_image)) middle.append(label('Duplicate photo', 'duplicate-badge'));
   if (receipt.draft_updated_at && !receipt.deleted_at) middle.append(label('Draft saved', 'duplicate-badge'));
+  if (receipt.has_excluded_items) middle.append(label('Excluded items', 'duplicate-badge'));
   row.append(middle);
   const right = document.createElement('div'); right.className = 'row-right'; const amount = document.createElement('b'); amount.textContent = money(receipt.total_cents); right.append(amount);
   if (!compact) {
@@ -128,7 +129,11 @@ function renderReceipts() {
       receipt.purchased_at, receipt.uploaded_at, receiptDate(receipt),
       money(receipt.total_cents),
     ].some(value => String(value || '').toLowerCase().includes(query));
-    const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && (filter === 'all' || (filter === 'confirmed' ? receipt.status === 'confirmed' : receipt.status !== 'confirmed'));
+    const matchesFilter = filter === 'all'
+      || (filter === 'confirmed' && receipt.status === 'confirmed')
+      || (filter === 'needs-review' && receipt.status !== 'confirmed')
+      || (filter === 'excluded' && receipt.has_excluded_items);
+    const matchesStatus = filter === 'trash' ? !!receipt.deleted_at : !receipt.deleted_at && matchesFilter;
     return matchesText && matchesStatus
       && inPeriod({purchased_at: receiptDateKey(receipt)}, receiptPeriod.value);
   });

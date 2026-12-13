@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from http import HTTPStatus
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from grocery_tracker.data import store
+from grocery_tracker.data.reviews import update_spending_exclusions
 
 if TYPE_CHECKING:
     from grocery_tracker.app import GroceryHandler
@@ -197,3 +199,74 @@ def start_catalog(
         )
         return
     handler.send_json(HTTPStatus.ACCEPTED, {"status": "processing"})
+
+
+def save_receipt_draft(
+    handler: GroceryHandler,
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    receipt_id: str,
+    payload: dict[str, Any],
+) -> None:
+    """Save unfinished review edits for an unconfirmed receipt.
+
+    Parameters
+    ----------
+    handler : GroceryHandler
+        Active request handler.
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker.
+    receipt_id : str
+        Receipt whose draft is being edited.
+    payload : dict[str, Any]
+        Draft form fields and line items.
+    """
+    saved: bool = store.save_review_draft(
+        connection, receipt_id, payload, tracker_id=tracker_id
+    )
+    handler.send_json(
+        HTTPStatus.OK if saved else HTTPStatus.CONFLICT,
+        {"status": "saved"}
+        if saved
+        else {"error": "Receipt is unavailable for draft review"},
+    )
+
+
+def save_spending_exclusions(
+    handler: GroceryHandler,
+    connection: sqlite3.Connection,
+    tracker_id: str,
+    receipt_id: str,
+    payload: dict[str, Any],
+) -> None:
+    """Save exclusion changes for existing lines on a confirmed receipt.
+
+    Parameters
+    ----------
+    handler : GroceryHandler
+        Active request handler.
+    connection : sqlite3.Connection
+        Open grocery database.
+    tracker_id : str
+        Authorized tracker.
+    receipt_id : str
+        Receipt whose lines are being edited.
+    payload : dict[str, Any]
+        Expected revision and exclusion changes keyed by item ID.
+    """
+    revision: object = payload.get("revision")
+    changes: Any = payload.get("changes")
+    if type(revision) is not int or revision < 0:
+        raise ValueError("Reload the receipt before saving.")
+    if (
+        not isinstance(changes, dict)
+        or not 0 < len(changes) <= 300
+        or any(type(state) is not bool for state in changes.values())
+    ):
+        raise ValueError("Provide up to 300 item IDs with exclusion states.")
+    saved_revision: int = update_spending_exclusions(
+        connection, receipt_id, tracker_id, revision, changes
+    )
+    handler.send_json(HTTPStatus.OK, {"revision": saved_revision})

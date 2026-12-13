@@ -1,3 +1,4 @@
+import {createReceiptExclusions} from './receipt-exclusions.js';
 import {createReceiptItems} from './receipt-items.js';
 import {applyReceiptSuggestions} from './receipt-suggestions.js';
 import {createReceiptDrafts} from './receipt-drafts.js';
@@ -32,6 +33,10 @@ const {addItem, clearReviewItems, linePriceCents, updateItems} = createReceiptIt
 const {cancelDraftSave, draftKey, queueDraftSave, restoreDraft, saveDraft} = createReceiptDrafts({
   getReceipt, isDirty, markDirty, clearReviewItems, addItem, updateItems,
 });
+const exclusions = createReceiptExclusions({
+  getReceipt, request, markDirty, updateConfirmButton,
+  saveDraft: () => { queueDraftSave(); return saveDraft(); },
+});
 const {checkReceiptWithAI, previewAI, renderReceiptAI, resetReceiptAI} = createReceiptAIReview({
   getReceipt, isDirty,
 });
@@ -48,8 +53,9 @@ function reviewPayload() {
     const name = editor.querySelector('.item-name input').value.trim();
     const kind = editor.dataset.kind;
     const price_cents = linePriceCents(editor);
-    if (kind === 'discount') return {kind, name, price_cents};
-    return {kind, raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, remember_name: editor.querySelector('.item-remember input').checked, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents};
+    const excluded_from_spending = editor.classList.contains('spending-excluded');
+    if (kind === 'discount') return {kind, name, price_cents, excluded_from_spending};
+    return {kind, raw_name: editor.dataset.rawName || name, item_code: editor.dataset.itemCode || '', name, remember_name: editor.querySelector('.item-remember input').checked, category: editor.querySelector('.item-category select').value, quantity: editor.querySelector('.item-qty input').value, unit: editor.querySelector('.item-unit input').value, price_cents, excluded_from_spending};
   });
   if (items.some(item => !item.name || item.price_cents === null || item.category === '__new__')) return null;
   const payload = {items, total_cents: total, tax_cents: tax};
@@ -60,11 +66,12 @@ function reviewPayload() {
 function savedReviewPayload(receipt) {
   const items = receipt.items.map(item => {
     const {name, price_cents} = item;
-    if (item.kind === 'discount') return {kind: 'discount', name, price_cents};
+    const excluded_from_spending = !!item.excluded_from_spending;
+    if (item.kind === 'discount') return {kind: 'discount', name, price_cents, excluded_from_spending};
     return {
       kind: 'purchase', raw_name: item.raw_name, item_code: item.item_code || '', name,
       remember_name: false, category: item.category, quantity: item.quantity,
-      unit: item.unit, price_cents,
+      unit: item.unit, price_cents, excluded_from_spending,
     };
   });
   const payload = {items, total_cents: receipt.total_cents, tax_cents: receipt.tax_cents};
@@ -74,6 +81,8 @@ function savedReviewPayload(receipt) {
 
 function updateConfirmButton() {
   const button = document.querySelector('#review-form [type=submit]');
+  exclusions.update();
+  if (exclusions.blocksReceiptSave()) { button.disabled = true; return; }
   if (!currentReceipt) { button.disabled = true; button.textContent = 'Add details'; return; }
   if (currentReceipt.deleted_at) { button.disabled = true; button.textContent = 'In Trash'; return; }
   const payload = reviewPayload();
@@ -280,6 +289,7 @@ async function openReceipt(id, fromHistory = false, lineId = null) {
     const receipt = await request(`/api/receipts/${id}`);
     if (version !== receiptOpenVersion) return;
     currentReceipt = receipt;
+    exclusions.reset();
     renderDuplicateReview();
     manualReview = false;
     const form = document.querySelector('#review-form');
@@ -412,6 +422,7 @@ document.querySelector('#review-form').addEventListener('submit', async event =>
 });
 
 function leaveReceiptReview() {
+  exclusions.reset();
   receiptOpenVersion += 1;
   if (!views.review.hidden && reviewFormDirty) saveDraft(true);
   clearTimeout(reviewPollTimer);

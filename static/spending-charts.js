@@ -48,8 +48,8 @@ export function renderSpendingChart(purchases) {
     const day = Date.parse(purchase.purchased_at) / millisecondsPerDay;
     if (day > end) return [];
     return byCategory
-      ? purchase.items.map(item => ({day, group: item.category || 'Uncategorized', cents: item.price_cents}))
-      : [{day, group: purchase.merchant || 'Unknown store', cents: purchase.total_cents || 0}];
+      ? purchase.items.filter(item => !item.excluded_from_spending).map(item => ({day, group: item.category || 'Uncategorized', cents: item.price_cents}))
+      : [{day, group: purchase.merchant || 'Unknown store', cents: purchase.spending_cents}];
   });
   document.querySelector('#spending-note').textContent =
     `Trailing 28 days, sampled weekly. ${byCategory ? 'Item prices by category.' : 'Receipt totals by store.'}`;
