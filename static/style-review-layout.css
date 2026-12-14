@@ -150,7 +150,7 @@
   padding: 8px 0;
 }
 #groceries-picker summary:focus-visible {
-  outline: 3px solid #b2d88f;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 #groceries-picker .photo-picker { border: 0; padding: 4px 0 0; }
@@ -246,7 +246,7 @@
   display: block;
   border: 0;
   background: transparent;
-  color: #245738;
+  color: var(--accent);
   text-align: left;
   padding: 0;
   font-weight: 700;
@@ -310,7 +310,7 @@
   min-height: 24px;
 }
 .item-grip {
-  color: light-dark(#526653, var(--dark-muted));
+  color: var(--muted);
   border: 0;
   background: none;
   padding: 0;
@@ -320,7 +320,7 @@
   touch-action: none;
 }
 .item-grip:disabled { visibility: hidden; }
-.item-dragging { outline: 1px solid #8fb99b; border-radius: 6px; }
+.item-dragging { outline: 1px solid var(--focus); border-radius: 6px; }
 .item-dragging .item-grip { cursor: grabbing; }
 .item-order .item-number { flex: none; }
 
@@ -340,45 +340,26 @@
   .mobile-link { flex: 1; min-width: 0; padding-inline: 2px; }
 }
 
-:root {
-  --dark-page: #171717;
-  --dark-panel: #1c2720;
-  --dark-inset: #222f26;
-  --dark-border: #526759;
-  --dark-text: #edf4ed;
-  --dark-muted: #bac9be;
-  --dark-accent: #a8dcb2;
-}
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] { color-scheme: dark; }
-}
-:root {
-  --page-background: light-dark(#f5f6f1, var(--dark-page));
-  --page-text: light-dark(#1e2923, var(--dark-text));
-}
-:root { background: var(--page-background); color: var(--page-text); }
 .bar-label { color: var(--page-text); }
 
 :root[data-theme] {
   & .surface, & .receipt-row, & .review-form, & .rule-form, & dialog,
   & .bottom-nav, & .metric, & input, & select, & .money-input,
   & .item-category input:not([hidden]) {
-    background-color: light-dark(#fff, var(--dark-panel));
+    background-color: var(--panel);
     color: var(--page-text);
   }
   & .surface, & .receipt-row, & .review-form, & .rule-form, & .bottom-nav,
   & .metric, & input, & select, & .photo-picker, & .money-input,
   & .item-columns, & .item-editor, & .items-head, & .form-footer, & .intro,
   & .product-row, & .comparison-row, & .repeat-purchase, & .rule-card {
-    border-color: light-dark(#dce5da, var(--dark-border));
+    border-color: var(--border);
   }
   & .empty, & .ocr-panel, & .photo-column, & .photo-column img, & .bar-track,
   & .receipt-icon, & .status, & .receipt-check, & .processing-banner,
   & .secondary-button, & .photo-picker button, & .suggestion-list button {
-    background-color: light-dark(#edf3e8, var(--dark-inset));
-    color: light-dark(#356846, var(--dark-accent));
+    background-color: var(--inset);
+    color: var(--accent);
   }
   & .fine-print, & label, & .eyebrow, & .section-head span, & .chart-labels,
   & .coverage, & .receipt-row small, & .product-row small, & .comparison-row small,
@@ -386,22 +367,22 @@
   & .item-editor .item-field-label, & .item-editor .item-number,
   & .photo-picker small, & .ocr-panel p, & dialog p, & .close-button,
   & .mobile-link, & .metric-label, & .metric-detail, & .insight-item-date {
-    color: light-dark(#526653, var(--dark-muted));
+    color: var(--muted);
   }
   & .text-button, & .plain-link, & .category-action, & .product-name,
   & .intro p, & .empty strong, & .metric strong, & .mobile-link.active, & #groceries-picker summary,
   & .form-footer span, & #upload-message, & #rule-message,
   & .review-actions #restore-receipt {
-    color: light-dark(#245738, var(--dark-accent));
+    color: var(--accent);
   }
-  & .item-meta { background-color: light-dark(#f8faf7, var(--dark-inset)); }
+  & .item-meta { background-color: var(--inset); }
   & .item-meta input, & .item-meta select {
-    color: light-dark(#526653, var(--dark-text));
+    color: var(--page-text);
   }
   & .item-meta input:focus, & .item-meta select:focus {
-    background-color: light-dark(#fff, var(--dark-panel));
+    background-color: var(--panel);
   }
-  & .metric-action:hover { background-color: light-dark(#fafff8, var(--dark-inset)); }
+  & .metric-action:hover { background-color: var(--control-hover); }
   & .review-primary-fields .needs-attention input,
   & .review-primary-fields .needs-attention .money-input,
   & .receipt-check[data-state="mismatch"], & .processing-banner[data-state="error"],
@@ -413,12 +394,12 @@
     color: light-dark(#9d5550, #ffc1b8);
   }
   & .primary-button:disabled {
-    background-color: light-dark(#e4eae2, var(--dark-inset));
-    color: light-dark(#5f7666, var(--dark-muted));
+    background-color: var(--inset);
+    color: var(--muted);
   }
-  & .chart-axis, & .spending-marker { stroke: light-dark(#526653, var(--dark-muted)); }
-  & .chart-line { stroke: light-dark(#2b7a4c, var(--dark-accent)); }
-  & .chart-dot { fill: light-dark(#2b7a4c, var(--dark-accent)); }
+  & .chart-axis, & .spending-marker { stroke: var(--muted); }
+  & .chart-line { stroke: var(--chart-accent); }
+  & .chart-dot { fill: var(--chart-accent); }
 }
 #learned-names, #learned-categories { margin-bottom: 20px; }
 
@@ -439,7 +420,7 @@
   padding-inline: 10px;
   text-align: left;
 }
-.coming-up-heading { color: light-dark(#526653, var(--dark-muted)); font-size: 12px; }
+.coming-up-heading { color: var(--muted); font-size: 12px; }
 .coming-up-heading[hidden], #coming-up-empty[hidden] { display: none; }
 .coming-up-items { list-style: none; padding: 0; margin: 4px 0 0; }
 .coming-up-row {
@@ -452,12 +433,12 @@
   font-size: 13px;
 }
 .coming-up-row:hover, .coming-up-row:focus-visible {
-  background: light-dark(#f0f5ef, var(--dark-inset));
+  background: var(--inset);
 }
 .coming-up-name, .coming-up-likely { font-weight: 700; }
 .coming-up-name { overflow-wrap: anywhere; }
-.coming-up-likely { color: light-dark(#245738, var(--dark-accent)); }
-.coming-up-last, .coming-up-usual { color: light-dark(#526653, var(--dark-muted)); }
+.coming-up-likely { color: var(--accent); }
+.coming-up-last, .coming-up-usual { color: var(--muted); }
 
 #item-list:not(.selecting-exclusions) .item-exclusion,
 #item-list.selecting-exclusions .item-grip,
@@ -481,10 +462,10 @@
   min-height: 0;
   margin: 0;
   padding: 0;
-  accent-color: light-dark(#245738, var(--dark-accent));
+  accent-color: var(--accent);
 }
 #item-list .spending-excluded :is(.item-name-label input, .item-name-preview) {
-  color: light-dark(#65796b, var(--dark-muted));
+  color: var(--muted);
   opacity: .85;
   text-decoration: line-through;
 }

@@ -2,6 +2,13 @@
 
 Dated entries reflect changes recorded in the app’s published main branch.
 
+## 0.5.6 — 2026-12-14
+
+### Added
+
+- Choose Green, Blue, Purple, or black-and-white Gray under **Settings → Appearance and display**, with Light, Dark, and System modes.
+- Start new users in Green Light and retain existing saved appearance choices.
+
 ## 0.5.5 — 2026-12-14
 
 ### Fixed

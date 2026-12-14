@@ -1,8 +1,8 @@
 services:
   grocery:
     build: !reset null
-    image: ghcr.io/bindebug3/grocery-tracker:${GROCERY_VERSION:-0.5.5}
+    image: ghcr.io/bindebug3/grocery-tracker:${GROCERY_VERSION:-0.5.6}
 
   ocr-worker:
     build: !reset null
-    image: ghcr.io/bindebug3/grocery-tracker-worker:${GROCERY_VERSION:-0.5.5}
+    image: ghcr.io/bindebug3/grocery-tracker-worker:${GROCERY_VERSION:-0.5.6}

@@ -1,7 +1,7 @@
 :root {
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  color:#1e2923;
-  background:#f5f6f1;
+  color:var(--page-text);
+  background:var(--page-background);
   font-synthesis:none
 }
 * {
@@ -17,7 +17,7 @@ button {
   cursor:pointer
 }
 button:focus-visible,input:focus-visible,select:focus-visible {
-  outline:3px solid #b2d88f;
+  outline:3px solid var(--focus);
   outline-offset:2px
 }
 .app-shell {
@@ -26,8 +26,8 @@ button:focus-visible,input:focus-visible,select:focus-visible {
   min-height:100vh
 }
 .sidebar {
-  background:#173c2b;
-  color:#eaf2e8;
+  background:var(--sidebar);
+  color:var(--sidebar-text);
   padding:35px 20px;
   display:flex;
   flex-direction:column;
@@ -47,10 +47,13 @@ button:focus-visible,input:focus-visible,select:focus-visible {
   place-items:center;
   width:38px;
   height:38px;
-  border:1px solid #9fc9a5;
+  border:1px solid var(--sidebar-detail);
   border-radius:12px;
-  color:#c7e1ba;
+  color:var(--sidebar-detail);
   font:26px Georgia,serif
+}
+.sidebar :focus-visible {
+  outline-color:var(--sidebar-detail)
 }
 .sidebar nav {
   display:grid;
@@ -59,7 +62,7 @@ button:focus-visible,input:focus-visible,select:focus-visible {
 .nav-link {
   border:0;
   background:transparent;
-  color:#d4e4d7;
+  color:var(--sidebar-text);
   text-align:left;
   border-radius:12px;
   padding:13px 15px;
@@ -68,7 +71,7 @@ button:focus-visible,input:focus-visible,select:focus-visible {
   gap:14px
 }
 .nav-link:hover,.nav-link.active {
-  background:#2d5841;
+  background:var(--sidebar-active);
   color:#fff
 }
 main {
@@ -96,15 +99,15 @@ main {
 }
 .upload-button,.primary-button {
   border:0;
-  background:#1d5939;
-  color:#fff;
+  background:var(--action);
+  color:var(--on-action);
   border-radius:11px;
   padding:12px 18px;
   font-weight:650;
   min-height:46px
 }
 .upload-button:hover,.primary-button:hover {
-  background:#17472e
+  background:var(--action-hover)
 }
 .intro {
   display:flex;
@@ -118,7 +121,7 @@ main {
 .intro p {
   font:normal 24px Georgia,serif;
   margin:0;
-  color:#24422e
+  color:var(--accent)
 }
 .intro span {
   color:#6c796e;
@@ -161,14 +164,14 @@ main {
   box-shadow:0 3px 16px #1b3c2508
 }
 .receipt-row:hover {
-  border-color:#8fb99b;
+  border-color:var(--focus);
   transform:translateY(-1px)
 }
 .receipt-icon {
   width:46px;
   height:46px;
-  background:#eaf1e8;
-  color:#356846;
+  background:var(--inset);
+  color:var(--accent);
   display:grid;
   place-items:center;
   border-radius:13px;
@@ -445,7 +448,7 @@ dialog p {
 }
 .file-pick strong {
   display:block;
-  color:#286344;
+  color:var(--accent);
   margin-top:7px;
   font-size:14px
 }
@@ -461,8 +464,8 @@ dialog p {
   font-size:12px
 }
 .file-pick input::file-selector-button {
-  background:#edf4ec;
-  color:#245738;
+  background:var(--inset);
+  color:var(--accent);
   border:0;
   border-radius:6px;
   padding:8px;

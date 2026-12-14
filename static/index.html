@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light" data-palette="green">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#173c2b">
   <title>Grocery Tracker</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -211,7 +212,23 @@
         <section class="surface settings-preferences">
           <h2>Preferences</h2>
           <div class="settings-fields">
-            <label>Theme<select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+            <fieldset class="theme-preference">
+              <legend>Color</legend>
+              <div class="theme-colors">
+                <label><input type="radio" name="theme-palette" value="green" checked><span class="theme-swatch" aria-hidden="true"></span>Green</label>
+                <label><input type="radio" name="theme-palette" value="blue"><span class="theme-swatch" aria-hidden="true"></span>Blue</label>
+                <label><input type="radio" name="theme-palette" value="purple"><span class="theme-swatch" aria-hidden="true"></span>Purple</label>
+                <label><input type="radio" name="theme-palette" value="gray"><span class="theme-swatch" aria-hidden="true"></span>Gray</label>
+              </div>
+            </fieldset>
+            <fieldset class="theme-preference">
+              <legend>Appearance</legend>
+              <div class="theme-modes">
+                <label><input type="radio" name="theme-mode" value="system">System</label>
+                <label><input type="radio" name="theme-mode" value="light" checked>Light</label>
+                <label><input type="radio" name="theme-mode" value="dark">Dark</label>
+              </div>
+            </fieldset>
             <label>Home spending period<select id="home-period"><option value="month">This month</option><option value="weeks">Last four weeks</option><option value="all">All time</option></select></label>
           </div>
         </section>

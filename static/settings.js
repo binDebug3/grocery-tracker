@@ -246,24 +246,6 @@ async function startTrackers() {
   showView(['settings', 'insights', 'prices', 'receipts', 'rules', 'settings-preferences', 'settings-rules', 'settings-categories', 'settings-tracker', 'settings-ai'].includes(initialView) ? initialView : 'home');
 }
 
-const themeSelect = document.querySelector('#theme-select');
-
-function applyTheme(theme) {
-  themeSelect.value = theme;
-  document.documentElement.dataset.theme = theme;
-}
-
-try {
-  const savedTheme = localStorage.getItem('grocery-theme');
-  applyTheme(['light', 'dark'].includes(savedTheme) ? savedTheme : 'system');
-} catch (_) {
-  applyTheme('system');
-}
-themeSelect.addEventListener('change', () => {
-  applyTheme(themeSelect.value);
-  try { localStorage.setItem('grocery-theme', themeSelect.value); } catch (_) { /* Apply for this visit. */ }
-});
-
 function initializeSettings() {
   startTrackers().catch(error => { trackerMessage.textContent = error.message; });
 }

@@ -121,6 +121,7 @@
     const source = await fetch(`${staticPath}/index.html`).then(response => response.text());
     const fixture = source
       .replace('href="/style.css"', `href="${staticPath}/style.css"`)
+      .replace('src="/theme.js"', `src="${staticPath}/theme.js"`)
       .replace('src="/app.js"', `src="${staticPath}/app.js"`)
       .replace('<head>', '<head><script>window.fetch = parent.groceryFixtureFetch;<\/script>');
     frame.contentDocument.open();

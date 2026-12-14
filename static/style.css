@@ -1,4 +1,5 @@
 /* Keep imports in cascade order. */
+@import url("./style-themes.css");
 @import url("./style-base.css");
 @import url("./style-responsive-capture.css");
 @import url("./style-review.css");
