@@ -285,8 +285,9 @@ export function createReceiptItems({markDirty, queueDraftSave, updateConfidenceS
     exclude.checked = !!item.excluded_from_spending;
     for (const type of ['input', 'change']) exclude.addEventListener(type, event => event.stopPropagation());
     exclusion.append(exclude);
+    order.append(exclusion);
     const excludedStatus = label('Excluded from spending', 'item-exclusion-status');
-    nameField.append(nameLabel, namePreview, exclusion, excludedStatus);
+    nameField.append(nameLabel, namePreview, excludedStatus);
 
     main.append(nameField);
     editor.append(main);

@@ -2,6 +2,13 @@
 
 Dated entries reflect changes recorded in the app’s published main branch.
 
+## 0.5.5 — 2026-12-14
+
+### Fixed
+
+- Show spending exclusion checkboxes in place of the receipt item drag handles only while **Exclude Items** mode is active.
+- Place the compact, outlined **Exclude Items** button to the left of **Add discount** and explain the effect on spending totals in a desktop tooltip.
+
 ## 0.5.4 — 2026-12-13
 
 ### Fixed

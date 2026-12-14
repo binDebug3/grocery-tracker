@@ -215,7 +215,10 @@
   #item-list .item-editor.item-dragging { outline: 1px solid #8fb99b; }
   .item-editor .item-main, .item-editor .item-meta { display: contents; }
   .item-editor .item-order { grid-area: 1 / 1 / 3; padding-top: 4px; justify-items: center; }
-  .item-editor .item-order .item-grip { min-height: 36px; transform: translateY(9px); }
+  .item-editor .item-order :is(.item-grip, .item-exclusion) {
+    min-height: 36px;
+    transform: translateY(9px);
+  }
   .item-editor .confidence-cue { left: 22px; top: 6px; }
   .item-editor .item-name { grid-area: 1 / 2; min-width: 0; }
   .item-editor .item-name .item-field-label, .item-editor .item-price .item-field-label {

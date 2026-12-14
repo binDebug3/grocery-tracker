@@ -1,6 +1,6 @@
 [project]
 name = "grocery-tracker"
-version = "0.5.4"
+version = "0.5.5"
 description = "Self-hosted grocery tracker with receipt OCR and unit-price history."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"

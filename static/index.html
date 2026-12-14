@@ -130,8 +130,11 @@
               <button type="button" class="plain-link" id="undo-item-removal">Undo</button>
             </div>
             <div class="item-add-actions">
+              <span class="exclude-items-action">
+                <button type="button" class="secondary-button" id="exclude-items" aria-controls="item-list" aria-describedby="exclude-items-help">Exclude Items</button>
+                <span id="exclude-items-help" role="tooltip">Checked items stay on the receipt and are left out of spending totals.</span>
+              </span>
               <button type="button" class="secondary-button" id="add-discount">Add discount</button>
-              <button type="button" class="primary-button" id="exclude-items" aria-controls="item-list">Exclude Items</button>
               <button type="button" class="secondary-button" id="add-item-bottom">Add item</button>
             </div>
             <section id="receipt-ai" class="receipt-ai" aria-labelledby="receipt-ai-title" hidden>

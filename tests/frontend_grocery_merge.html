@@ -229,6 +229,32 @@
     const itemName = () => element('#item-list .item-name input');
     await waitFor(() => itemName()?.value === 'Apple' && !element('#review-view').hidden,
       'Parsed receipt did not open');
+    const excludeItems = element('#exclude-items');
+    const addDiscount = element('#add-discount');
+    const grip = element('.item-grip');
+    const checkbox = element('.item-exclusion input');
+    const gripSlot = grip.getBoundingClientRect();
+    if (checkbox.getClientRects().length || !gripSlot.width ||
+        excludeItems.getBoundingClientRect().right > addDiscount.getBoundingClientRect().left ||
+        getComputedStyle(excludeItems).backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+        getComputedStyle(excludeItems).borderTopStyle !== 'solid') {
+      throw new Error('Exclusion controls did not start hidden or the action was misplaced or filled');
+    }
+    excludeItems.click();
+    const checkboxSlot = checkbox.parentElement.getBoundingClientRect();
+    if (grip.getClientRects().length || !checkbox.getClientRects().length ||
+        Math.abs(checkboxSlot.x - gripSlot.x) > 1 || Math.abs(checkboxSlot.y - gripSlot.y) > 1) {
+      throw new Error('The checkbox did not replace the drag handle in its slot');
+    }
+    checkbox.click();
+    checkbox.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    if (checkbox.getClientRects().length || !grip.getClientRects().length ||
+        frame.contentDocument.activeElement !== excludeItems) {
+      throw new Error('Leaving exclusion mode did not restore the drag handle and action focus');
+    }
+    excludeItems.click();
+    if (checkbox.checked) throw new Error('A canceled exclusion stayed checked');
+    excludeItems.click();
     const heading = element('.items-head h3').getBoundingClientRect();
     const addItem = element('#add-item').getBoundingClientRect();
     const itemsHead = element('.items-head').getBoundingClientRect();
